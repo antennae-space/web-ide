@@ -1,9 +1,12 @@
 package ai
 
 import (
+	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 
+	"antennae.space/ide/lib/i18n"
 	"antennae.space/ide/plugins/ai/engine"
 	"antennae.space/ide/plugins/ai/llm"
 	"antennae.space/ide/pod/assistant"
@@ -28,12 +31,80 @@ func dynamicEffort(o assistant.Options) bool {
 	return !efforts[o.Effort]
 }
 
+// effortPolicy resolves the launch override, the ticket's complexity and the user's options.
+func effortPolicy(c *engine.Chat, o assistant.Options) string {
+	if c.RequestedEffort != "" {
+		return c.RequestedEffort
+	}
+	if c.Ticket != nil && c.Ticket.Effort != "" {
+		return c.Ticket.Effort
+	}
+	if dynamicEffort(o) {
+		return "auto"
+	}
+	return o.Effort
+}
+
+const mcpEffortDescription = "Optional Assistant effort policy: low, medium, xhigh, or auto (alias dynamic). The selected model must expose the required effort levels to the Assistant."
+
+func (s *A) setLaunchEffort(ctx context.Context, c *engine.Chat, effort string) error {
+	if effort == "" {
+		return nil
+	}
+	if effort == "dynamic" {
+		effort = "auto"
+	}
+	if effort != "auto" && !efforts[effort] {
+		return i18n.Errorf("unknown Assistant reasoning effort %q: use low, medium, xhigh or auto (dynamic)", effort)
+	}
+	server, model := target(c)
+	if err := validateLaunchEffort(effort, model, opt(c), s.modelInfo(ctx, server, model)); err != nil {
+		return err
+	}
+	c.RequestedEffort = effort
+	return nil
+}
+
+func validateLaunchEffort(effort, model string, o assistant.Options, info modelInfo) error {
+	if !info.found {
+		return i18n.Errorf("model %q is unavailable for the requested reasoning effort", model)
+	}
+	if !info.caps.CanChat() || !info.caps.Thinking || !info.caps.Local || len(info.caps.ReasoningEfforts) == 0 {
+		return i18n.Errorf("the Assistant cannot verify reasoning effort controls for model %q", model)
+	}
+	if !boolOr(o.Think, true) {
+		return i18n.New("thinking is disabled in the Assistant options")
+	}
+	levels := []string{effort}
+	if effort == "auto" {
+		levels = []string{"low", "medium", "xhigh"}
+	}
+	for _, level := range levels {
+		if !slices.Contains(info.caps.ReasoningEfforts, level) {
+			return i18n.Errorf("reasoning effort policy %q is unavailable for model %q: available levels are %s", effort, model, strings.Join(info.caps.ReasoningEfforts, " | "))
+		}
+	}
+	return nil
+}
+
+// recentEffort gives the latest completion's step and template input from this
+// part of the transcript. A successful request does not attest to model behavior.
+func recentEffort(c *engine.Chat, from int) (step, request string) {
+	for i := len(c.Messages) - 1; i >= from; i-- {
+		m := c.Messages[i]
+		if m != nil && m.Role == "assistant" {
+			if m.RequestEffort != "" {
+				return m.Effort, m.RequestEffort
+			}
+			break
+		}
+	}
+	return "", ""
+}
+
 // effortFor is the reasoning effort of the next answer of c.
 func effortFor(c *engine.Chat, o assistant.Options) string {
-	// A session of a ticket keeps the effort of its complexity.
-	if c.Ticket != nil && c.Ticket.Effort != "" {
-		o.Effort = c.Ticket.Effort
-	}
+	o.Effort = effortPolicy(c, o)
 	if !dynamicEffort(o) {
 		return o.Effort
 	}
@@ -117,11 +188,11 @@ func effortText(model, level string) string {
 
 // localEffort is the effort of the request to a local model for an answer at effort: the one
 // of the conversation; a change is noted after the last message sent (system: as a system
-// turn).
-func localEffort(c *engine.Chat, model, effort string, system bool) string {
+// turn). Applied tells whether that effort is in the input for this step.
+func localEffort(c *engine.Chat, model, effort string, system bool) (input string, applied bool) {
 	if c.Effort == "" {
 		c.Effort = effort
-		return effort
+		return effort, true
 	}
 	carrier, current := -1, c.Effort
 	for i := len(c.Messages) - 1; i >= 0; i-- {
@@ -137,16 +208,20 @@ func localEffort(c *engine.Chat, model, effort string, system bool) string {
 			break
 		}
 	}
-	if current == effort || carrier < 0 || effortText(model, effort) == "" {
-		return c.Effort
+	if current == effort {
+		return c.Effort, true
+	}
+	text := effortText(model, effort)
+	if carrier < 0 || text == "" {
+		return c.Effort, false
 	}
 	m := c.Messages[carrier]
 	// An answer is no place for a note (the model would read it as its own words).
 	if m.Role == "assistant" && !m.Stuck {
-		return c.Effort
+		return c.Effort, false
 	}
-	m.EffortNote = &engine.EffortNote{Level: effort, Text: effortText(model, effort), System: system}
-	return c.Effort
+	m.EffortNote = &engine.EffortNote{Level: effort, Text: text, System: system}
+	return c.Effort, true
 }
 
 // withEffortNote is the message m as sent, with its effort note: the text appended to its

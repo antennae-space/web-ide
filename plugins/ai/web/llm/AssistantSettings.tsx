@@ -243,6 +243,7 @@ export function SubAgentSettings() {
     () => config.childServer,
     (server) => (server ? request<{ models: Model[] }>('llm.models', { server }).then((r) => r.models, () => []) : Promise.resolve([] as Model[])),
   )
+  const effortLevels = () => list()?.find((m) => m.id === config.childModel && m.caps.thinking)?.caps.reasoningEfforts?.join(' · ')
   const set = (server: string, model: string) => request('llm.children', { server, model }).then(applyConfig, errorToast)
   return (
     <div class="form" data-testid="subagent-settings">
@@ -261,6 +262,9 @@ export function SubAgentSettings() {
           <label class="field grow">
             <span>{t('Model')}</span>
             <ModelSelect models={list() ?? []} value={config.childModel ?? ''} use="chat" server={config.childServer ?? ''} name="childModel" onPick={(v) => set(config.childServer!, v)} />
+            <Show when={effortLevels()}>
+              {(levels) => <span class="muted small" data-testid="child-model-effort">{t('Model effort levels: {value}', { value: levels() })}</span>}
+            </Show>
           </label>
         </Show>
       </div>

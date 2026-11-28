@@ -40,6 +40,7 @@ export interface Caps {
   audio: boolean
   tools: boolean
   thinking: boolean
+  reasoningEfforts?: string[]
   known: boolean
   /** What the model produces, spelled by the server ("text", "image", "audio", "video").
    *  Empty when it says nothing (Ollama, a model typed by hand): the model is then
@@ -179,6 +180,7 @@ export interface ChatMessage {
   thinkMs?: number
   /** Reasoning effort of an answer; on a set_effort result, the level the model chose. */
   effort?: Effort
+  requestEffort?: Effort
   /** When it was added (ms); approval wait of a tool call (ms); kind of its failure. */
   at?: number
   waitMs?: number
@@ -309,6 +311,10 @@ export interface Chat {
   /** project: where the conversation works (the worktree of its ticket for a development). */
   /** effort: chosen for the session from the complexity of the ticket, instead of the one of the options. */
   ticket?: { id: number; role: ChatRole; feedback?: number; project?: string; effort?: 'auto' | Effort }
+  mcpProject?: string
+  requestedEffort?: 'auto' | Effort
+  effortPolicy?: 'auto' | Effort
+  options?: { effort?: 'auto' | Effort }
   /** Change or command waiting for the user. */
   approval?: Approval
   /** A sub-agent: the conversation that started it, and its task; the sub-agents started here. */

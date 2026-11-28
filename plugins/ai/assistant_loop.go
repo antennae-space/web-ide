@@ -6,6 +6,7 @@ import (
 	"errors"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -24,26 +25,27 @@ var errRunActive = i18n.New("the conversation is running")
 
 // startRun saves a conversation and runs it in the background, announcing messages from from.
 func (s *A) startRun(loc llm.ChatLocation, root, project, lang string, c *engine.Chat, from int) error {
-	return s.startRunGranted(loc, root, project, lang, c, from, nil)
+	_, err := s.startRunGranted(loc, root, project, lang, c, from, nil)
+	return err
 }
 
-func (s *A) startRunGranted(loc llm.ChatLocation, root, project, lang string, c *engine.Chat, from int, grant func() bool) error {
+func (s *A) startRunGranted(loc llm.ChatLocation, root, project, lang string, c *engine.Chat, from int, grant func() bool) (string, error) {
 	r := &assistantRun{id: c.ID, loc: loc, root: root, project: project, lang: lang, chat: c, state: "running"}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if err := s.registerRun(r, grant); err != nil {
-		return err
+		return "", err
 	}
 	c.Running = &engine.Running{}
 	c.Dismissed = false
 	if err := s.publish(r, from); err != nil {
 		s.unregisterRun(r, false)
 		r.cancel()
-		return err
+		return "", err
 	}
 	s.saveRunning()
 	go s.loop(r)
-	return nil
+	return r.turn, nil
 }
 
 func (s *A) registerRun(r *assistantRun, grant func() bool) error {
@@ -286,10 +288,14 @@ func target(c *engine.Chat) (string, string) {
 }
 
 func opt(c *engine.Chat) assistant.Options {
-	if c.Options == nil {
-		return assistant.Options{}
+	var o assistant.Options
+	if c.Options != nil {
+		o = *c.Options
 	}
-	return *c.Options
+	if c.RequestedEffort != "" {
+		o.Effort = c.RequestedEffort
+	}
+	return o
 }
 
 func boolOr(b *bool, def bool) bool {
@@ -624,7 +630,7 @@ func (s *A) runTurn(r *assistantRun) {
 			return
 		}
 		var req llm.ChatRequest
-		var server, model, mode, effort, stream string
+		var server, model, mode, effort, requestEffort, stream string
 		started := time.Now()
 		resumed := r.resumeStream != nil
 		if rs := r.resumeStream; rs != nil {
@@ -632,7 +638,7 @@ func (s *A) runTurn(r *assistantRun) {
 			r.resumeStream = nil
 			r.mu.Lock()
 			server, model = target(r.chat)
-			mode, effort, stream = r.chat.Mode, rs.Effort, rs.Stream
+			mode, effort, requestEffort, stream = r.chat.Mode, rs.Effort, rs.RequestEffort, rs.Stream
 			if rs.StartedAt > 0 {
 				started = time.UnixMilli(rs.StartedAt)
 			}
@@ -648,6 +654,14 @@ func (s *A) runTurn(r *assistantRun) {
 			info := s.modelInfo(r.ctx, server, model)
 			r.mu.Lock()
 			o := opt(r.chat)
+			if want := r.chat.RequestedEffort; want != "" {
+				if err := validateLaunchEffort(want, model, o, info); err != nil {
+					r.chat.Messages = append(r.chat.Messages, &engine.Message{Role: "assistant", Error: i18n.Translate(r.lang, err)})
+					s.publish(r, from)
+					r.mu.Unlock()
+					return
+				}
+			}
 			needs := boolOr(o.AutoCompact, true) && info.context > 0 && contextUsed(r.chat) > info.context*max(o.CompactAt, 75)/100
 			r.mu.Unlock()
 			if needs {
@@ -678,7 +692,18 @@ func (s *A) runTurn(r *assistantRun) {
 					req.Effort = effort
 					if info.caps.Local {
 						// One effort per conversation, its changes in the history (#217).
-						req.Effort = localEffort(r.chat, model, effort, info.caps.SystemTurns)
+						input, applied := localEffort(r.chat, model, effort, info.caps.SystemTurns)
+						req.Effort = input
+						supported := slices.Contains(info.caps.ReasoningEfforts, input)
+						if applied && supported && slices.Contains(info.caps.ReasoningEfforts, effort) {
+							requestEffort = input
+						} else if !supported && r.chat.RequestedEffort != "" {
+							err := i18n.Errorf("model %q does not support the conversation's original reasoning effort %q", model, req.Effort)
+							r.chat.Messages = append(r.chat.Messages, &engine.Message{Role: "assistant", Error: i18n.Translate(r.lang, err)})
+							s.publish(r, from)
+							r.mu.Unlock()
+							return
+						}
 					}
 					if tools && o.EffortTool && dynamicEffort(o) {
 						req.Tools = append(req.Tools, engine.SetEffortDef.JSON)
@@ -711,7 +736,7 @@ func (s *A) runTurn(r *assistantRun) {
 		}
 		r.mu.Lock()
 		// Saved: a pod that restarts takes the completion back from the relay.
-		r.chat.Running = &engine.Running{Stream: stream, StartedAt: started.UnixMilli(), Effort: effort}
+		r.chat.Running = &engine.Running{Stream: stream, StartedAt: started.UnixMilli(), Effort: effort, RequestEffort: requestEffort}
 		s.publish(r, -1)
 		r.mu.Unlock()
 		res, ans, err := s.complete(r, req, stream, resumed, started)
@@ -745,9 +770,10 @@ func (s *A) runTurn(r *assistantRun) {
 			return
 		}
 		if looped {
+			requestEffort = ""
 			res = &llm.ChatResult{Message: llm.Message{Content: assistant.String(ans.content), Reasoning: ans.reasoning}, Finish: "loop"}
 		}
-		msg := &engine.Message{Role: "assistant", Content: assistant.String(assistant.ContentText(res.Message.Content)), Reasoning: res.Message.Reasoning, Model: model, Mode: mode, Effort: effort}
+		msg := &engine.Message{Role: "assistant", Content: assistant.String(assistant.ContentText(res.Message.Content)), Reasoning: res.Message.Reasoning, Model: model, Mode: mode, Effort: effort, RequestEffort: requestEffort}
 		for _, c := range res.Message.ToolCalls {
 			var tc engine.ToolCall
 			tc.ID, tc.Type = c.ID, c.Type

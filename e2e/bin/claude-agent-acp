@@ -52,6 +52,7 @@ const done = (stopReason) => ({
 })
 
 // The settings of a session: its mode, model and effort, as claude-agent-acp announces them.
+const effortFixture = process.env.WEBIDE_FAKE_ACP_EFFORT
 const configOptions = (s = {}) => [
   {
     id: 'mode',
@@ -76,23 +77,29 @@ const configOptions = (s = {}) => [
       { value: 'sonnet', name: 'Sonnet' },
     ],
   },
-  {
+  ...(effortFixture === 'absent' ? [] : [{
     id: 'effort',
     name: 'Effort',
     category: 'thought_level',
     type: 'select',
-    currentValue: s.effort ?? 'high',
+    currentValue: s.effort ?? (s.model === 'sonnet' ? 'low' : 'high'),
     options: [
       { value: 'low', name: 'Low' },
-      { value: 'high', name: 'High' },
+      s.model === 'sonnet' ? { value: 'medium', name: 'Medium' } : { value: 'high', name: 'High' },
     ],
-  },
+  }]),
 ]
 
 async function prompt(id, p) {
   const sid = p.sessionId
   const text = p.prompt.map((b) => b.text ?? '').join('')
   const s = sessions.get(sid)
+  if (text === 'observe config') {
+    const model = s.model ?? 'opus'
+    const effort = configOptions(s).find((op) => op.id === 'effort')?.currentValue ?? 'unavailable'
+    update(sid, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: `Prompt configuration: ${model}/${effort}` } })
+    return send({ id, result: { stopReason: 'end_turn' } })
+  }
   // "… later": the agent works a moment first (the page can look elsewhere meanwhile).
   if (text.includes('later')) await sleep(1500)
   if (text.startsWith('blocks')) {
@@ -115,7 +122,7 @@ async function prompt(id, p) {
       const body = await r.json().catch(() => ({}))
       got = body.result?.content?.[0]?.text?.split('\n')[0] ?? `MCP error ${r.status}`
     }
-    update(sid, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: `Briefing received (${text.match(/ticket #\d+/)?.[0] ?? '?'}). MCP ${mcp?.name ?? 'none'}: ${got}` } })
+    update(sid, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: `Briefing received (${text.match(/ticket #\d+/)?.[0] ?? '?'}). MCP ${mcp?.name ?? 'none'}: ${got}. Prompt configuration: ${s.model ?? 'opus'}/${configOptions(s).find((op) => op.id === 'effort')?.currentValue ?? 'unavailable'}` } })
     return send({ id, result: { stopReason: 'end_turn' } })
   }
   if (text.includes('slow')) {
@@ -233,9 +240,28 @@ function handle(m) {
       update(p.sessionId, { sessionUpdate: 'user_message_chunk', content: { type: 'text', text: 'replayed question' } })
       update(p.sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'replayed answer' } })
       return send({ id: m.id, result: { configOptions: configOptions() } })
-    case 'session/set_config_option':
-      sessions.get(p.sessionId)[p.configId] = p.value
-      return send({ id: m.id, result: { configOptions: configOptions(sessions.get(p.sessionId)) } })
+    case 'session/set_config_option': {
+      const s = sessions.get(p.sessionId)
+      if (p.configId === 'model') delete s.effort
+      if (p.configId === 'effort') {
+        if (effortFixture === 'reject') return send({ id: m.id, error: { code: -32602, message: 'fixture effort refused' } })
+        if (effortFixture === 'unconfirmed') return send({ id: m.id, result: {} })
+        if (p.value === 'medium') {
+          return void sleep(250).then(() => {
+            s.effort = p.value
+            const opts = configOptions(s)
+            if (effortFixture === 'update') {
+              update(p.sessionId, { sessionUpdate: 'config_option_update', configOptions: opts })
+              send({ id: m.id, result: {} })
+            } else {
+              send({ id: m.id, result: { configOptions: opts } })
+            }
+          })
+        }
+      }
+      s[p.configId] = p.value
+      return send({ id: m.id, result: { configOptions: configOptions(s) } })
+    }
     case 'session/prompt':
       return void prompt(m.id, p)
     case 'session/cancel':

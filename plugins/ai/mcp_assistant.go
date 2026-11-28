@@ -3,6 +3,7 @@ package ai
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/url"
 	"strings"
 
@@ -39,7 +40,11 @@ func (s *A) assistantMCPTools() []plugins.MCPTool {
 					if err != nil || !s.mcpChatInspectable(sc, c) {
 						return "", false
 					}
-					return mcpInspectionDetails(sc, c), true
+					details := mcpEffortDetails(c)
+					if delegation := mcpInspectionDetails(sc, c); delegation != "" {
+						details = delegation + " · " + details
+					}
+					return details, true
 				})
 				if sc.BoundedAssistant() && (sc.RefreshDelegationGrant == nil || !sc.RefreshDelegationGrant()) {
 					return "", errMCPConversation
@@ -119,6 +124,7 @@ func (s *A) assistantMCPTools() []plugins.MCPTool {
 				"mode":    plugins.Enum("Assistant mode, delegation allows analysis or plan only", "analysis", engine.Briefing, engine.Plan, engine.Build, engine.Orchestrator),
 				"server":  plugins.Str("Model server id, optional with model"),
 				"model":   plugins.Str("Model id, optional with server"),
+				"effort":  plugins.Str(mcpEffortDescription),
 			},
 			Required: []string{"message"},
 			Run:      s.startMCPConversation,
@@ -127,7 +133,7 @@ func (s *A) assistantMCPTools() []plugins.MCPTool {
 }
 
 func (s *A) startMCPConversation(ctx context.Context, sc plugins.MCPScope, raw json.RawMessage) (string, error) {
-	a, err := bind[struct{ Message, Title, Mode, Server, Model string }](raw)
+	a, err := bind[struct{ Message, Title, Mode, Server, Model, Effort string }](raw)
 	if err != nil {
 		return "", err
 	}
@@ -148,10 +154,10 @@ func (s *A) startMCPConversation(ctx context.Context, sc plugins.MCPScope, raw j
 		c := &engine.Chat{MCPOwner: sc.Identity, MCPProject: sc.Here.ID, Delegation: &engine.Delegation{Parent: sc.ACPParent},
 			ID: assistant.NewID(), Title: strings.TrimSpace(a.Title), Mode: engine.Plan, Server: server, Model: model}
 		c.AddUser(&engine.Message{Role: "user", Content: assistant.String(a.Message), Display: a.Message, Author: assistant.AuthorMCP})
-		if err := s.startMCPDelegation(sc, c, 0); err != nil {
+		if err := s.setLaunchEffort(ctx, c, a.Effort); err != nil {
 			return "", err
 		}
-		return delegationText(sc, c, "running"), nil
+		return s.startMCPDelegation(sc, c, 0)
 	}
 	switch a.Mode {
 	case "":
@@ -173,10 +179,28 @@ func (s *A) startMCPConversation(ctx context.Context, sc plugins.MCPScope, raw j
 	}
 	c := &engine.Chat{MCPOwner: sc.Identity, MCPProject: sc.Here.ID, ID: assistant.NewID(), Title: strings.TrimSpace(a.Title), Mode: a.Mode, Server: a.Server, Model: a.Model}
 	c.AddUser(&engine.Message{Role: "user", Content: assistant.String(a.Message), Display: a.Message, Author: assistant.AuthorMCP})
+	if err := s.setLaunchEffort(ctx, c, a.Effort); err != nil {
+		return "", err
+	}
+	receipt := c.ID
+	if c.RequestedEffort != "" {
+		receipt = delegationJSON(delegationReceipt(sc, c))
+	}
 	if err := s.startRun(chatLocOf(sc.Root), sc.Root.ID, sc.Here.ID, sc.Lang, c, 0); err != nil {
 		return "", err
 	}
-	return c.ID, nil
+	return receipt, nil
+}
+
+func mcpEffortDetails(c *engine.Chat) string {
+	details := "effort policy " + effortPolicy(c, opt(c))
+	if c.RequestedEffort != "" {
+		details += " · requested effort " + c.RequestedEffort
+	}
+	if step, request := recentEffort(c, 0); request != "" {
+		details += fmt.Sprintf(" · latest step effort %s (template input %s)", step, request)
+	}
+	return details
 }
 
 func conversationURLs(sc plugins.MCPScope, id string) (public, local string) {

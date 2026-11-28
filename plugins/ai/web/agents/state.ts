@@ -23,6 +23,8 @@ export interface AgentInfo {
   title: string
   cwd: string
   state: 'starting' | 'ready' | 'busy' | 'asking' | 'error'
+  requestedEffort?: string
+  effectiveEffort?: string
   error?: string
   crashed?: boolean
   config?: ConfigOption[]

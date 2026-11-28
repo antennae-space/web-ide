@@ -171,6 +171,19 @@ func (s *Session) Prompt(text string, parts ...Part) error {
 	return i18n.New("the agent is not ready")
 }
 
+// PromptMatching reuses an idle session with the requested launch configuration.
+func (s *Session) PromptMatching(text, model, effort string, onMatch func()) (Info, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	info := s.info
+	if s.configuring || info.State != Ready || (model != "" && info.Model() != model) ||
+		info.RequestedEffort != effort || (effort != "" && info.Effort() != effort) {
+		return info, false, nil
+	}
+	onMatch()
+	return info, true, s.send(queued{Text: text})
+}
+
 // next sends the first queued prompt once the agent is ready (under s.mu).
 func (s *Session) next() {
 	if s.info.State != Ready || len(s.queue) == 0 {

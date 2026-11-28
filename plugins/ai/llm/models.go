@@ -3,6 +3,8 @@ package llm
 import (
 	"context"
 	"net/url"
+	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -16,6 +18,8 @@ type Caps struct {
 	Audio    bool `json:"audio"`
 	Tools    bool `json:"tools"`
 	Thinking bool `json:"thinking"`
+	// ReasoningEfforts are the effort value IDs exposed by the local chat template.
+	ReasoningEfforts []string `json:"reasoningEfforts,omitempty"`
 	// OutputModalities: what the model produces, spelled by the server ("text", "image",
 	// "audio", "video"); empty when it tells nothing (Ollama, a model typed by hand). The three
 	// fields above are inputs, on the other side: a model that reads images and writes text has
@@ -165,12 +169,39 @@ type llamaProps struct {
 		Video  bool `json:"video"`
 		Audio  bool `json:"audio"`
 	} `json:"modalities"`
-	Caps *struct {
-		Tools bool `json:"supports_tools"`
+	ChatTemplate string `json:"chat_template"`
+	Caps         *struct {
+		Tools          bool     `json:"supports_tools"`
+		EffortLevels   []string `json:"reasoning_effort_levels"`
+		EffortRejected []string `json:"reasoning_effort_rejected"`
 	} `json:"chat_template_caps"`
 	Settings struct {
 		NCtx int `json:"n_ctx"`
 	} `json:"default_generation_settings"`
+}
+
+// Older llama.cpp builds expose the template but not its effort levels. Read an
+// explicit allowlist from a validation guard such as the one in Qwen's template.
+var effortGuard = regexp.MustCompile(`\{%-?\s*(?:if|elif)\s+\w*reasoning_effort\s+not\s+in\s*[(\[]\s*((?:["'][\w-]+["']\s*,\s*)*["'][\w-]+["']\s*,?)\s*[)\]]\s*-?%\}`)
+var effortLiteral = regexp.MustCompile(`["']([\w-]+)["']`)
+
+func (p llamaProps) effortLevels() []string {
+	if p.Caps != nil && p.Caps.EffortLevels != nil {
+		return slices.DeleteFunc(slices.Clone(p.Caps.EffortLevels), func(e string) bool {
+			return e == "" || slices.Contains(p.Caps.EffortRejected, e)
+		})
+	}
+	matches := effortGuard.FindAllStringSubmatch(p.ChatTemplate, -1)
+	if len(matches) != 1 {
+		return nil
+	}
+	var values []string
+	for _, match := range effortLiteral.FindAllStringSubmatch(matches[0][1], -1) {
+		if p.Caps == nil || !slices.Contains(p.Caps.EffortRejected, match[1]) {
+			values = append(values, match[1])
+		}
+	}
+	return values
 }
 
 func (p *llamaProps) apply(md *Model) {
@@ -181,6 +212,7 @@ func (p *llamaProps) apply(md *Model) {
 	// Without the template capabilities (older servers), tools are assumed available.
 	md.Caps.Tools = p.Caps == nil || p.Caps.Tools
 	md.Caps.Thinking = true // reasoning_content is shown when the model sends it
+	md.Caps.ReasoningEfforts = p.effortLevels()
 	if p.Settings.NCtx > 0 {
 		md.Context = p.Settings.NCtx
 	}
@@ -275,6 +307,7 @@ func withTyped(models []Model, typed []ModelConf) []Model {
 					md.Context = models[i].Context
 				}
 				md.Caps.OutputModalities = models[i].Caps.OutputModalities
+				md.Caps.ReasoningEfforts = models[i].Caps.ReasoningEfforts
 				md.Size, md.Details, md.State = models[i].Size, models[i].Details, models[i].State
 				models[i], found = md, true
 			}
@@ -312,8 +345,8 @@ func (m *Manager) openaiModels(ctx context.Context, s Server) ([]Model, error) {
 		if d.Status != nil {
 			md.State = d.Status.Value
 		}
-		if md.Context == 0 {
-			md.Context = m.upstreamContext(ctx, s, md)
+		if md.Context == 0 || d.OwnedBy == "llama-swap" {
+			m.upstreamProps(ctx, s, &md)
 		}
 		if md.Context == 0 {
 			md.Context = DefaultContext
@@ -336,26 +369,26 @@ func (m *Manager) openaiModels(ctx context.Context, s Server) ([]Model, error) {
 	return models, nil
 }
 
-// upstreamContext is the context of a model behind llama-swap that does not list it (it reads
-// only llama-server's --ctx-size): the /props of the loaded server, kept for when it is
-// unloaded, across restarts of the pod. An unloaded model is never asked, that would load
-// it. 0 when unknown.
-func (m *Manager) upstreamContext(ctx context.Context, s Server, md Model) int {
+// upstreamProps reads the loaded llama-swap model's effort levels and context.
+// Never ask an unloaded model, since that would load it.
+func (m *Manager) upstreamProps(ctx context.Context, s Server, md *Model) {
 	key := s.URL + "\n" + md.ID
+	var p llamaProps
 	if md.State == "loaded" || md.State == "ready" {
-		var p llamaProps
-		if m.getJSON(ctx, s, "/upstream/"+url.PathEscape(md.ID)+"/props", &p) == nil && p.Settings.NCtx > 0 {
-			m.mu.Lock()
-			if m.contexts[key] != p.Settings.NCtx {
-				m.contexts[key] = p.Settings.NCtx
-				m.st.WriteJSON(contextsFile, m.contexts)
-			}
-			m.mu.Unlock()
+		if m.getJSON(ctx, s, "/upstream/"+url.PathEscape(md.ID)+"/props", &p) == nil {
+			md.Caps.ReasoningEfforts = p.effortLevels()
 		}
+	}
+	if md.Context != 0 {
+		return
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.contexts[key]
+	if n := p.Settings.NCtx; n > 0 && m.contexts[key] != n {
+		m.contexts[key] = n
+		m.st.WriteJSON(contextsFile, m.contexts)
+	}
+	md.Context = m.contexts[key]
 }
 
 // ---------- Ollama ----------

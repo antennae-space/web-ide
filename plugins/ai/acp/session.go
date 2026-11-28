@@ -8,7 +8,6 @@ import (
 	"os"
 	"slices"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 
@@ -56,10 +55,13 @@ type Info struct {
 	State string `json:"state"`
 	Error string `json:"error,omitempty"`
 	// Crashed: the agent kept ending (Error is the end of its error output).
-	Crashed bool           `json:"crashed,omitempty"`
-	Config  []ConfigOption `json:"config,omitempty"`
-	Usage   *Usage         `json:"usage,omitempty"`
-	Started int64          `json:"started"`
+	Crashed         bool           `json:"crashed,omitempty"`
+	Config          []ConfigOption `json:"config,omitempty"`
+	RequestedModel  string         `json:"requestedModel,omitempty"`
+	RequestedEffort string         `json:"requestedEffort,omitempty"`
+	EffectiveEffort string         `json:"effectiveEffort,omitempty"`
+	Usage           *Usage         `json:"usage,omitempty"`
+	Started         int64          `json:"started"`
 	// Ticket the session works on (Start development of the kanban), 0 for none: its title
 	// stays the one of the ticket.
 	Ticket int64 `json:"ticket,omitempty"`
@@ -103,8 +105,9 @@ type saved struct {
 	Subscription bool       `json:"subscription,omitempty"`
 	// First is the prompt sent once the session is open (a ticket's briefing), until then.
 	First string `json:"first,omitempty"`
-	// Model is the model asked at the start, applied before the first prompt.
-	Model string `json:"model,omitempty"`
+	// Model restores launch intent from older session files.
+	Model         string `json:"model,omitempty"`
+	LaunchPending bool   `json:"launchPending,omitempty"`
 	// Caps, Queue and Images: see Session.
 	Caps   PromptCaps `json:"caps"`
 	Queue  []queued   `json:"queue,omitempty"`
@@ -122,6 +125,11 @@ type message struct {
 type rpcError struct {
 	Code    int    `json:"code"`
 	Message string `json:"message"`
+}
+
+type pendingCall struct {
+	answer chan response
+	config bool
 }
 
 type response struct {
@@ -143,13 +151,14 @@ type Session struct {
 	offset  int64
 	nextID  int64
 	prompt  int64
-	// first: see saved.First; wantModel: the model asked at the start, see saved.Model.
-	first     string
-	wantModel string
-	proc      proc
+	// first and launchPending survive a restart before the first prompt.
+	first         string
+	launchPending bool
+	configuring   bool
+	proc          proc
 	// gen numbers the processes: the events of an older one are dropped.
 	gen     int
-	pending map[int64]chan response
+	pending map[int64]pendingCall
 	// loading: the replay of session/load is dropped (the thread is already here).
 	loading bool
 	exits   []time.Time
@@ -171,7 +180,7 @@ type Session struct {
 
 func (s *Session) snapshot() saved {
 	return saved{Info: s.info, Entries: s.th.Entries, ACP: s.acp, CanLoad: s.canLoad, Proc: s.procID, Offset: s.offset, NextID: s.nextID, Prompt: s.prompt,
-		Turn: s.turn, ReportedCost: s.reportedCost, Subscription: s.subscription, First: s.first, Model: s.wantModel,
+		Turn: s.turn, ReportedCost: s.reportedCost, Subscription: s.subscription, First: s.first, LaunchPending: s.launchPending,
 		Caps: s.caps, Queue: s.queue, Images: s.images}
 }
 
@@ -190,6 +199,7 @@ func (i Info) Model() string {
 
 func (s *Session) changed() {
 	s.info.Seq++
+	s.info.EffectiveEffort = s.info.Effort()
 	s.m.emit("agents.changed", s.info)
 	s.m.save(s)
 }
@@ -241,13 +251,20 @@ func (s *Session) request(id int64, method string, params any) error {
 }
 
 // call sends a request and waits for its answer (not on the queue, which delivers it).
-func (s *Session) call(method string, params any, timeout time.Duration) (json.RawMessage, error) {
+func (s *Session) call(gen int, method string, params any, timeout time.Duration) (json.RawMessage, error) {
 	s.mu.Lock()
+	if !s.active(gen) {
+		s.mu.Unlock()
+		return nil, i18n.New("the agent stopped")
+	}
 	s.nextID++
 	id := s.nextID
 	ch := make(chan response, 1)
-	s.pending[id] = ch
+	s.pending[id] = pendingCall{answer: ch, config: method == "session/set_config_option"}
 	err := s.request(id, method, params)
+	if err != nil {
+		delete(s.pending, id)
+	}
 	s.mu.Unlock()
 	if err != nil {
 		return nil, err
@@ -292,6 +309,8 @@ func (s *Session) start(load bool) {
 		s.mu.Unlock()
 		return
 	}
+	s.info.Config = nil
+	s.loading = false
 	s.setState(Starting, "")
 	s.gen++
 	gen := s.gen
@@ -304,44 +323,60 @@ func (s *Session) start(load bool) {
 	s.proc, s.procID, s.offset = p, procID, 0
 	s.mu.Unlock()
 
-	if err := s.open(load); err != nil {
+	fresh, err := s.open(gen, load)
+	var configure bool
+	if err == nil {
 		s.mu.Lock()
-		// A process that ended is restarted by exit.
-		if s.gen == gen && !s.closed && s.proc != nil {
-			s.setState(Failed, err.Error())
-		}
+		configure = fresh || s.launchPending
+		model, effort := s.info.RequestedModel, s.info.RequestedEffort
 		s.mu.Unlock()
+		if configure && model != "" {
+			err = s.applyModel(gen, model)
+		}
+		if configure && err == nil && effort != "" {
+			err = s.applyEffort(gen, effort)
+		}
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.active(gen) {
+		return // exit has taken over
+	}
+	if err == nil && configure {
+		if want := s.info.RequestedModel; want != "" && s.info.Model() != want {
+			err = i18n.Errorf("%s did not confirm the model %q", s.info.Name, want)
+		} else if want := s.info.RequestedEffort; want != "" {
+			if opt, _ := s.info.EffortOption(); opt.CurrentValue != want {
+				err = i18n.Errorf("%s did not confirm the reasoning effort %q", s.info.Name, want)
+			}
+		}
+	}
+	if err != nil {
+		s.setState(Failed, err.Error())
 		return
 	}
-	s.mu.Lock()
-	first, want, fresh := s.first, s.wantModel, !load
-	s.mu.Unlock()
-	// The model asked at the start is applied and confirmed before the first prompt.
-	if fresh && want != "" {
-		if err := s.applyModel(want); err != nil {
-			s.mu.Lock()
+	s.launchPending = false
+	s.info.Crashed = false
+	s.setState(Ready, "")
+	if s.first != "" {
+		if err := s.send(queued{Text: s.first}); err != nil {
 			s.setState(Failed, err.Error())
-			s.mu.Unlock()
 			return
 		}
-	}
-	if first != "" {
-		if err := s.Prompt(first); err != nil {
-			log.Printf("acp: %s: first prompt: %v", s.info.ID, err)
-			return
-		}
-		s.mu.Lock()
 		s.first = ""
 		s.m.save(s)
-		s.mu.Unlock()
 	}
-	s.mu.Lock()
 	s.next()
-	s.mu.Unlock()
 }
 
-func (s *Session) open(load bool) error {
-	res, err := s.call("initialize", map[string]any{
+// active checks the process of this request (under s.mu).
+func (s *Session) active(gen int) bool {
+	return s.gen == gen && s.proc != nil && !s.closed && !s.released
+}
+
+func (s *Session) open(gen int, load bool) (bool, error) {
+	res, err := s.call(gen, "initialize", map[string]any{
 		"protocolVersion": 1,
 		// No file system or terminals: Claude, opencode and pi use their own tools (spike of #69).
 		"clientCapabilities": map[string]any{"fs": map[string]bool{"readTextFile": false, "writeTextFile": false}, "terminal": false,
@@ -350,7 +385,7 @@ func (s *Session) open(load bool) error {
 		"clientInfo": map[string]string{"name": "web-ide", "title": "Web IDE", "version": s.m.Version},
 	}, 2*time.Minute)
 	if err != nil {
-		return err
+		return false, err
 	}
 	var init struct {
 		AgentCapabilities struct {
@@ -363,6 +398,10 @@ func (s *Session) open(load bool) error {
 	}
 	_ = json.Unmarshal(res, &init)
 	s.mu.Lock()
+	if !s.active(gen) {
+		s.mu.Unlock()
+		return false, i18n.New("the agent stopped")
+	}
 	s.canLoad = init.AgentCapabilities.LoadSession
 	s.caps = init.AgentCapabilities.PromptCapabilities
 	s.info.Caps = s.caps
@@ -381,14 +420,20 @@ func (s *Session) open(load bool) error {
 		SessionID     string         `json:"sessionId"`
 		ConfigOptions []ConfigOption `json:"configOptions"`
 	}
-	lost := false
+	fresh := false
 	if load && acpID != "" && init.AgentCapabilities.LoadSession {
 		s.mu.Lock()
+		if !s.active(gen) {
+			s.mu.Unlock()
+			return false, i18n.New("the agent stopped")
+		}
 		s.loading = true
 		s.mu.Unlock()
-		res, err = s.call("session/load", map[string]any{"sessionId": acpID, "cwd": cwd, "mcpServers": mcp}, 2*time.Minute)
+		res, err = s.call(gen, "session/load", map[string]any{"sessionId": acpID, "cwd": cwd, "mcpServers": mcp}, 2*time.Minute)
 		s.mu.Lock()
-		s.loading = false
+		if s.gen == gen {
+			s.loading = false
+		}
 		s.mu.Unlock()
 		if err == nil {
 			_ = json.Unmarshal(res, &opened)
@@ -398,30 +443,32 @@ func (s *Session) open(load bool) error {
 		}
 	}
 	if opened.SessionID == "" {
-		lost = load && acpID != ""
-		res, err = s.call("session/new", map[string]any{"cwd": cwd, "mcpServers": mcp}, 2*time.Minute)
+		fresh = true
+		res, err = s.call(gen, "session/new", map[string]any{"cwd": cwd, "mcpServers": mcp}, 2*time.Minute)
 		if err != nil {
-			return err
+			return false, err
 		}
 		if err := json.Unmarshal(res, &opened); err != nil || opened.SessionID == "" {
-			return i18n.New("the agent did not open a session")
+			return false, i18n.New("the agent did not open a session")
 		}
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if !s.active(gen) {
+		return false, i18n.New("the agent stopped")
+	}
 	s.acp = opened.SessionID
 	if opened.ConfigOptions != nil {
 		s.info.Config = opened.ConfigOptions
 	}
-	if lost {
+	if fresh && load && acpID != "" {
 		s.notice("notice", "The agent could not load the session again: it starts a new one, without the context above.")
 	}
 	if noMCP && !load {
 		s.notice("notice", "This agent cannot reach the MCP server of the IDE: no kanban tools in this session.")
 	}
-	s.info.State, s.info.Error, s.info.Crashed = Ready, "", false
 	s.changed()
-	return nil
+	return fresh, nil
 }
 
 // line handles a line of the agent (on the queue).
@@ -445,9 +492,15 @@ func (s *Session) line(gen int, data []byte, next int64) {
 		}
 		if id != 0 && id == s.prompt {
 			s.endTurn(m.Result, err)
-		} else if ch, ok := s.pending[id]; ok {
+		} else if pending, ok := s.pending[id]; ok {
 			delete(s.pending, id)
-			ch <- response{m.Result, err}
+			if pending.config && err == nil {
+				if opts := configResult(m.Result); opts != nil {
+					s.info.Config = opts
+					s.changed()
+				}
+			}
+			pending.answer <- response{m.Result, err}
 		}
 	case m.Method != "" && m.ID != nil:
 		s.agentRequest(m)
@@ -523,6 +576,7 @@ func (s *Session) apply(raw json.RawMessage) {
 		s.info.Commands = withHidden(u.AvailableCommands, s.info.Agent)
 		s.changed()
 	case "current_mode_update":
+		s.info.Config = slices.Clone(s.info.Config)
 		for i := range s.info.Config {
 			if s.info.Config[i].Category == "mode" {
 				s.info.Config[i].CurrentValue = u.CurrentModeID
@@ -584,8 +638,8 @@ func (s *Session) exit(gen, code int) {
 		return
 	}
 	s.proc = nil
-	for id, ch := range s.pending {
-		close(ch)
+	for id, pending := range s.pending {
+		close(pending.answer)
 		delete(s.pending, id)
 	}
 	if s.prompt != 0 {
@@ -618,6 +672,7 @@ func (s *Session) exit(gen, code int) {
 		s.mu.Unlock()
 		return
 	}
+	s.setState(Starting, "")
 	s.notice("notice", "The agent ended: it is restarted and its session loaded.")
 	s.mu.Unlock()
 	go s.start(true)
@@ -651,52 +706,6 @@ func (s *Session) Stop() error {
 	return s.write(map[string]any{"jsonrpc": "2.0", "method": "session/cancel", "params": map[string]string{"sessionId": s.acp}})
 }
 
-// applyModel sets the model asked at the start and confirms it, before the first prompt.
-func (s *Session) applyModel(model string) error {
-	s.mu.Lock()
-	acpID, id, vals, name := s.acp, "", []string(nil), s.info.Name
-	for _, c := range s.info.Config {
-		if c.Category == "model" {
-			id = c.ID
-			var opts []struct {
-				Value string `json:"value"`
-			}
-			if json.Unmarshal(c.Options, &opts) == nil {
-				for _, o := range opts {
-					vals = append(vals, o.Value)
-				}
-			}
-			break
-		}
-	}
-	s.mu.Unlock()
-	switch {
-	case id == "":
-		return i18n.Errorf("%s does not select a model: none is offered", name)
-	case !slices.Contains(vals, model):
-		return i18n.Errorf("model %q is not available for %s: %s", model, name, strings.Join(vals, " | "))
-	}
-	res, err := s.call("session/set_config_option", map[string]string{"sessionId": acpID, "configId": id, "value": model}, 30*time.Second)
-	if err != nil {
-		return i18n.Errorf("the model %q was not applied: %v", model, err)
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	var r struct {
-		ConfigOptions []ConfigOption `json:"configOptions"`
-	}
-	if json.Unmarshal(res, &r) == nil && r.ConfigOptions != nil {
-		s.info.Config = r.ConfigOptions
-	}
-	for _, c := range s.info.Config {
-		if c.Category == "model" && c.CurrentValue == model {
-			s.changed()
-			return nil
-		}
-	}
-	return i18n.Errorf("%s did not confirm the model %q", name, model)
-}
-
 // Answer gives the option chosen for the permission of entry index.
 func (s *Session) Answer(index int, option string) error {
 	s.mu.Lock()
@@ -711,32 +720,6 @@ func (s *Session) Answer(index int, option string) error {
 	e.Outcome = option
 	s.entry(index)
 	s.askClosed()
-	return nil
-}
-
-func (s *Session) SetConfig(id, value string) error {
-	s.mu.Lock()
-	acpID := s.acp
-	s.mu.Unlock()
-	res, err := s.call("session/set_config_option", map[string]string{"sessionId": acpID, "configId": id, "value": value}, 30*time.Second)
-	if err != nil {
-		return err
-	}
-	var r struct {
-		ConfigOptions []ConfigOption `json:"configOptions"`
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if json.Unmarshal(res, &r) == nil && r.ConfigOptions != nil {
-		s.info.Config = r.ConfigOptions
-	} else {
-		for i := range s.info.Config {
-			if s.info.Config[i].ID == id {
-				s.info.Config[i].CurrentValue = value
-			}
-		}
-	}
-	s.changed()
 	return nil
 }
 
@@ -758,10 +741,12 @@ func (s *Session) Restart() error {
 		return nil
 	}
 	s.exits = nil
+	s.gen++
 	if s.proc != nil {
 		s.proc.Kill()
 		s.proc = nil
 	}
+	s.setState(Starting, "")
 	s.mu.Unlock()
 	go s.start(true)
 	return nil

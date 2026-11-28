@@ -3,7 +3,7 @@
 // children, the daily quota of the account (QuotaPart.tsx), then on the right its ticket and the role of the conversation on it. Each part
 // hides when it has nothing, except the time. Narrow: they collapse to an icon and a number.
 import { createEffect, Show } from 'solid-js'
-import { chat, chatList, config, live, setChat, shells, type ChatInfo } from './state'
+import { chat, chatList, config, live, setChat, shells, type ChatInfo, type Effort } from './state'
 import { loadShells, openChat, runStates } from './assistant'
 import { agentLabels, agentStatus } from './SubAgents'
 import { clock } from './Stats'
@@ -212,6 +212,38 @@ function TimePart() {
  *  it; the Claude subscription never does (the assistant does not use it). */
 const priced = () => (chat.cost ?? 0) > 0 || !!config.servers.find((s) => s.id === (chat.server || config.server))?.hasKey
 
+export function EffortStatus(props: { value: string; details: string[]; testid: string }) {
+  return (
+    <span class="ai-bar-item" data-testid={props.testid} title={props.details.filter(Boolean).join('\n')}>
+      <Icon name="sparkle" size={13} />
+      <span class="ellipsis">{props.value}</span>
+    </span>
+  )
+}
+
+const effortNames = { auto: () => t('Dynamic'), xhigh: () => t('Max'), medium: () => t('Medium'), low: () => t('Low') }
+const effortName = (effort: 'auto' | Effort) => effortNames[effort]?.() ?? effort
+
+function EffortPart() {
+  const policy = () => chat.requestedEffort ?? chat.effortPolicy ?? (chat.mcpProject ? chat.ticket?.effort ?? chat.options?.effort ?? 'auto' : undefined)
+  const latest = () => chat.messages.findLast((m) => m.role === 'assistant')
+  return (
+    <Show when={policy()}>
+      {(p) => (
+        <EffortStatus
+          value={effortName(p())}
+          details={[
+            chat.requestedEffort ? t('Requested effort: {value}', { value: effortName(chat.requestedEffort) }) : t('Effort policy: {value}', { value: effortName(p()) }),
+            latest()?.requestEffort && latest()?.effort ? t('Latest step effort: {value}', { value: effortName(latest()!.effort!) }) : '',
+            latest()?.requestEffort ? t('Template input: {value}', { value: effortName(latest()!.requestEffort!) }) : '',
+          ]}
+          testid="ai-launch-effort"
+        />
+      )}
+    </Show>
+  )
+}
+
 /** The bar on top of the message box, inside its frame. */
 export function TopBar(props: { narrow: () => boolean }) {
   // The shells of a conversation shown: the pod knows which ones still run.
@@ -227,6 +259,7 @@ export function TopBar(props: { narrow: () => boolean }) {
       </Show>
       <ChildrenPart />
       <WebPart />
+      <EffortPart />
       <QuotaPart narrow={props.narrow} pick={(q) => (priced() ? q.budget : undefined)} />
       <span class="grow" />
       <TicketPart />

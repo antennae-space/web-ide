@@ -24,7 +24,11 @@ import (
 
 type mcpTurn struct {
 	Chat, Turn, State, Server, Model, Answer, Error, Question string
-	TimedOut                                                  bool `json:"timed_out"`
+	RequestedEffort                                           string `json:"requested_effort"`
+	EffortPolicy                                              string `json:"effort_policy"`
+	StepEffort                                                string `json:"step_effort"`
+	RequestEffort                                             string `json:"request_effort"`
+	TimedOut                                                  bool   `json:"timed_out"`
 	Truncated                                                 bool
 }
 
@@ -66,9 +70,25 @@ func TestMCPACPDelegation(t *testing.T) {
 	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/v1/models" {
 			writeJSON(w, map[string]any{"data": []map[string]any{
-				{"id": "cheap", "capabilities": map[string]bool{"function_calling": true}},
-				{"id": "approved"}, {"id": "unapproved"},
+				{"id": "cheap", "status": map[string]string{"value": "loaded"}},
+				{"id": "approved", "status": map[string]string{"value": "loaded"}},
+				{"id": "plain", "status": map[string]string{"value": "loaded"}}, {"id": "unapproved"},
 			}})
+			return
+		}
+		if r.URL.Path == "/props" {
+			levels := []string{"low", "medium", "xhigh"}
+			switch r.URL.Query().Get("model") {
+			case "":
+				writeJSON(w, map[string]string{"role": "router"})
+				return
+			case "approved":
+				levels = []string{"medium"}
+			case "plain":
+				levels = []string{}
+			}
+			writeJSON(w, map[string]any{"chat_template_caps": map[string]any{
+				"supports_tools": true, "reasoning_effort_levels": levels}})
 			return
 		}
 		if r.URL.Path != "/v1/chat/completions" {
@@ -104,12 +124,16 @@ func TestMCPACPDelegation(t *testing.T) {
 				[3]string{"c", "agent_stop", `{"id":"nested"}`})
 		case longPrompt:
 			answer = longBatch(0)
+		case "dynamic effort":
+			answer = toolCalls([3]string{"effort-read", "read_file", `{"path":"inside.txt"}`})
 		case "fail":
 			http.Error(w, "fixture model error", http.StatusBadGateway)
 			return
 		default:
 			var batch, index int
 			switch id, _ := msg["tool_call_id"].(string); {
+			case id == "effort-read":
+				answer = text("Dynamic effort complete")
 			case id == "c":
 				answer = text(strings.Repeat("été", 2100))
 			case strings.HasPrefix(id, "long-"):
@@ -222,7 +246,7 @@ func TestMCPACPDelegation(t *testing.T) {
 	ws.call("project.open", map[string]any{"id": rootID})
 	server := "delegate-model"
 	settings := llm.Server{ID: server, Name: "Delegation fixture", URL: model.URL, Kind: "llamacpp",
-		Models: []llm.ModelConf{{ID: "approved"}}}
+		Models: []llm.ModelConf{{ID: "approved", Thinking: true}, {ID: "plain", Thinking: true}}}
 	ws.call("llm.server.save", settings)
 	ws.call("llm.select", map[string]any{"server": server, "model": "approved"})
 	denied(owner, "assistant_start", bad, "Configure a server and model for sub-agents")
@@ -237,7 +261,7 @@ func TestMCPACPDelegation(t *testing.T) {
 		t.Fatalf("worktree settings: %v", got)
 	}
 	implicit := start("approved default selection")
-	if implicit.Server != server || implicit.Model != "approved" {
+	if implicit.Server != server || implicit.Model != "approved" || implicit.RequestedEffort != "" || implicit.EffortPolicy != "auto" {
 		t.Fatal(implicit)
 	}
 	if turn := invoke(owner, "assistant_wait", argsFor(implicit, 3000)); turn.State != "completed" || turn.Answer != "Result: approved default selection" {
@@ -349,6 +373,58 @@ checkedTools:
 	if inspectRequests != 2 {
 		t.Fatalf("expected two analysis model requests, got %d", inspectRequests)
 	}
+	global, _ := json.Marshal(llmOf(s).View())
+	denied(owner, "assistant_start", map[string]any{"cwd": dir, "message": "fixture", "effort": "high"}, "unknown Assistant reasoning effort")
+	denied(owner, "assistant_start", map[string]any{"cwd": dir, "message": "fixture", "effort": "auto", "server": server, "model": "approved"}, "available levels are medium")
+	denied(owner, "assistant_start", map[string]any{"cwd": dir, "message": "fixture", "effort": "medium", "server": server, "model": "plain"}, "cannot verify reasoning effort controls")
+	if len(requests) != 0 {
+		t.Fatal("an unsupported effort reached a completion")
+	}
+
+	fixed := invoke(owner, "assistant_start", map[string]any{"cwd": dir, "message": "fixed effort", "effort": "medium", "server": server, "model": "approved"})
+	if fixed.RequestedEffort != "medium" || fixed.EffortPolicy != "medium" || fixed.RequestEffort != "" {
+		t.Fatalf("fixed launch receipt: %+v", fixed)
+	}
+	if result := invoke(owner, "assistant_wait", argsFor(fixed, 3000)); result.State != "completed" || result.StepEffort != "medium" || result.RequestEffort != "medium" {
+		t.Fatalf("fixed result: %+v", result)
+	}
+	effortFromRequest := func(req map[string]any) any {
+		kwargs, _ := req["chat_template_kwargs"].(map[string]any)
+		return kwargs["reasoning_effort"]
+	}
+	if len(requests) != 1 {
+		t.Fatalf("fixed completion requests: %d", len(requests))
+	}
+	if effort := effortFromRequest(<-requests); effort != "medium" {
+		t.Fatalf("fixed effort on the first request: %v", effort)
+	}
+
+	dynamic := invoke(owner, "assistant_start", map[string]any{"cwd": dir, "message": "dynamic effort", "effort": "dynamic"})
+	if dynamic.RequestedEffort != "auto" || dynamic.EffortPolicy != "auto" || dynamic.StepEffort != "" {
+		t.Fatalf("dynamic launch receipt: %+v", dynamic)
+	}
+	if result := invoke(owner, "assistant_wait", argsFor(dynamic, 3000)); result.State != "completed" || result.StepEffort != "medium" || result.RequestEffort != "xhigh" {
+		t.Fatalf("dynamic result: %+v", result)
+	}
+	if len(requests) != 2 {
+		t.Fatalf("dynamic completion requests: %d", len(requests))
+	}
+	first, second := <-requests, <-requests
+	if effortFromRequest(first) != "xhigh" || effortFromRequest(second) != "xhigh" ||
+		!strings.Contains(fmt.Sprint(lastMessage(second)["content"]), "Reasoning effort is set to medium.") {
+		t.Fatalf("dynamic template input and effort note: %v, %v", first, second)
+	}
+	for _, name := range []string{"assistant_list", "assistant_read"} {
+		got := owner.ok(name, map[string]any{"cwd": dir, "chat": dynamic.Chat, "query": "dynamic effort"})
+		if !strings.Contains(got, "requested effort auto") || !strings.Contains(got, "latest step effort medium (template input xhigh)") {
+			t.Fatalf("%s: %s", name, got)
+		}
+	}
+	after, _ := json.Marshal(llmOf(s).View())
+	if !bytes.Equal(global, after) {
+		t.Fatal("launch effort changed Assistant settings")
+	}
+
 	question := start("question")
 	if got := invoke(owner, "assistant_wait", argsFor(question, 3000)); got.State != "waiting_user" || !strings.Contains(got.Question, "Which color?") {
 		t.Fatal(got)

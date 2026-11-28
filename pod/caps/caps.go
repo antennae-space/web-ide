@@ -118,11 +118,13 @@ type TicketBrief struct {
 	Role, Title, Branch  string
 	Markdown, Text       string
 	Model                string
+	Effort               string
 }
 
 // AgentSession is a session of the Agents tool.
 type AgentSession struct {
 	ID, Name, Title, State string
+	Model, Effort          string
 }
 
 // ChatTime is the time of the answers of a conversation, its thinking time, and the
