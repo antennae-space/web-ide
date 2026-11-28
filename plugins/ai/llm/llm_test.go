@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync/atomic"
@@ -29,6 +30,29 @@ func newManager(t *testing.T, url, kind string) (*Manager, string) {
 		t.Fatal(err)
 	}
 	return m, "s1"
+}
+
+func TestTemplateEffortLevels(t *testing.T) {
+	const legacy = "{% if resolved_reasoning_effort not in ('xhigh', 'medium', 'low') %}"
+	for _, tc := range []struct {
+		name, props string
+		want        []string
+	}{
+		{"announced", `{"chat_template_caps":{"reasoning_effort_levels":["low","high"],"reasoning_effort_rejected":["high"]}}`, []string{"low"}},
+		{"explicit empty", `{"chat_template_caps":{"reasoning_effort_levels":[]},"chat_template":` + fmt.Sprintf("%q", legacy) + `}`, nil},
+		{"legacy allowlist", `{"chat_template":` + fmt.Sprintf("%q", legacy) + `}`, []string{"xhigh", "medium", "low"}},
+		{"no allowlist", `{"chat_template":"{{ reasoning_effort }}"}`, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var p llamaProps
+			if err := json.Unmarshal([]byte(tc.props), &p); err != nil {
+				t.Fatal(err)
+			}
+			if got := p.effortLevels(); !slices.Equal(got, tc.want) {
+				t.Fatalf("effort levels: %v, want %v", got, tc.want)
+			}
+		})
+	}
 }
 
 func TestNormalizeURL(t *testing.T) {
@@ -434,6 +458,34 @@ func TestLlamaSwapContext(t *testing.T) {
 		if md.ID == "strata x" && md.Context != 262144 {
 			t.Fatalf("after a restart: %d", md.Context)
 		}
+	}
+}
+
+func TestLlamaSwapEffortLevels(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/models":
+			io.WriteString(w, `{"data":[{"id":"loaded","owned_by":"llama-swap","context_length":4096,"status":{"value":"loaded"}},`+
+				`{"id":"parked","owned_by":"llama-swap","status":{"value":"unloaded"}}]}`)
+		case "/upstream/loaded/props":
+			io.WriteString(w, `{"default_generation_settings":{"n_ctx":8192},"chat_template_caps":{"reasoning_effort_levels":["medium"]}}`)
+		default:
+			t.Errorf("unexpected %s", r.URL)
+			http.NotFound(w, r)
+		}
+	}))
+	defer ts.Close()
+	m, id := newManager(t, ts.URL, "openai")
+	list, err := m.Models(context.Background(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	model := list.Models[0]
+	if model.ID != "loaded" || model.Context != 4096 || !model.Caps.Local || !slices.Equal(model.Caps.ReasoningEfforts, []string{"medium"}) {
+		t.Fatalf("loaded model: %+v", model)
+	}
+	if model := list.Models[1]; model.ID != "parked" || len(model.Caps.ReasoningEfforts) != 0 {
+		t.Fatalf("unloaded model: %+v", model)
 	}
 }
 

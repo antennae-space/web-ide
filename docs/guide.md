@@ -96,6 +96,24 @@ A Supervisor can start read-only analysis with `assistant_start`. Use the same s
 
 With an Assistant grant, a Supervisor can inspect ACP delegations with `assistant_list` and `assistant_read`. Use a `cwd` in the granted project or worktree. Both tools show the parent ACP session ID and the saved turn ID and state when available. The delegation is read-only for the Supervisor.
 
+#### Choose the Assistant's reasoning effort
+
+Use an optional `effort` in `assistant_start` and `kanban_develop`. These examples show the arguments of each tool.
+
+```json
+{"cwd":"/work/project","message":"Summarize the export code.","effort":"medium"}
+```
+
+```json
+{"cwd":"/work/project","id":42,"effort":"dynamic"}
+```
+
+The Assistant offers fixed policies `low`, `medium` and `xhigh` (Max in the IDE). `auto` and `dynamic` select the Dynamic policy, reported as `auto`. It starts at Max and adjusts after tool results. The launch policy overrides the ticket's complexity for that conversation. Omit `effort` to use the existing Assistant or ticket policy.
+
+The selected model must expose the requested levels through its local chat template. Dynamic requires all three levels. **Assistant settings > Sub-agents** shows available levels for its selected model when the pod can read them. The pod rejects a request when it cannot verify the levels. An unloaded model may need to be loaded in the IDE first. The current Assistant runtime sends effort levels to llama.cpp or llama-swap templates that support them.
+
+With explicit effort, a manual Developer's `assistant_start` returns JSON with the conversation ID in `chat`. The launch result shows the requested policy. `assistant_wait` shows `step_effort` and `request_effort` when a completion used a supported template level. The first is the level the Assistant selected for the step. The second is the level sent as the conversation's template input. For local models, later changes travel in the message history and the template input stays at its first value. The Assistant bar, `assistant_list` and `assistant_read` show the latest recorded step effort and template input.
+
 ### Delegate to the Assistant from an ACP session
 
 In **Assistant settings > Sub-agents**, choose a default server and a low-cost chat model. If both fields are unset, the pod uses the last Assistant model selection when that model is listed on a server marked *Available to sub-agents*.
@@ -113,9 +131,15 @@ Sign in once per browser profile and host. A sign-in on `127.0.0.1` is separate 
 
 ### Steer an agent session from an MCP client
 
-The six tools of the **Supervisor** profile run the same development path as the *Dev session* button of the Kanban, so the session appears in the *Agents* tool with its tab, its thread and its statistics. `agent_providers` lists the CLI agents the pod can run, and the models a session of this project tells. `agent_start` takes a ticket number, a provider id, an optional model and a message. It answers the session id at once, while the agent initializes. Its first prompt is the ticket's briefing, then your message.
+The six tools of the **Supervisor** profile run the same development path as the *Dev session* button of the Kanban, so the session appears in the *Agents* tool with its tab, its thread and its statistics. `agent_providers` lists the agents the pod can run and the models and effort values observed in this project. Each observation names its model and the ACP configuration option that supplied the values. `agent_start` takes a ticket number, a provider ID, an optional model, an optional `effort` and a message. It answers the session id at once, while the agent initializes. Its first prompt is the ticket's briefing, then your message.
 
-The ticket must already have its worktree: you or a Developer prepare it first. The grant must cover the main project and its worktrees, `cwd` must be that worktree, and the ticket must be the step to develop of its lineage. The model you give is applied and confirmed before the first prompt; a session that cannot take it ends with its error, and a retry with a valid model opens a new session.
+The ticket must already have its worktree: you or a Developer prepare it first. The grant must cover the main project and its worktrees, `cwd` must be that worktree, and the ticket must be the step to develop of its lineage. The pod applies the model first and checks the effort values announced for that model. Use a value ID shown by `agent_providers`. Omit `effort` to use the provider's default behavior.
+
+```json
+{"cwd":"/work/project/.ide/worktrees/42-export","id":42,"provider":"claude","model":"sonnet","effort":"medium"}
+```
+
+The launch response shows the requested configuration as pending. The pod sends the first prompt after the agent confirms the configuration. If the agent rejects a value or fails to confirm it, `agent_read` shows the launch error. After a successful launch, `agent_list`, `agent_read` and the Agents bar show the requested and effective effort.
 
 A worktree has one development reservation. The pod refuses a second development while an ACP turn or Assistant development holds the worktree.
 

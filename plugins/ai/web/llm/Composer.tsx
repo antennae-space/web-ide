@@ -409,7 +409,7 @@ const efforts = [
 
 function Options() {
   // A ticket session has its own effort (from the complexity), else the one of the options.
-  const effort = () => chat.ticket?.effort ?? prefs.effort
+  const effort = () => chat.requestedEffort ?? chat.ticket?.effort ?? prefs.effort
   const setEffort = (e: 'auto' | Effort) => {
     if (chat.ticket?.effort) setChat('ticket', 'effort', e)
     else (setPrefs('effort', e), savePrefs())
@@ -440,13 +440,13 @@ function Options() {
                   <span>{t('Effort')}</span>
                   <span class="ai-switch-hint">
                     {effort() === 'auto' ? t('The most after your message, less between the tools') : t('The same at every step')}
-                    {chat.ticket?.effort ? ` · ${t('chosen for this ticket session')}` : ''}
+                    {chat.requestedEffort ? ` · ${t('chosen at launch')}` : chat.ticket?.effort ? ` · ${t('chosen for this ticket session')}` : ''}
                   </span>
                 </span>
                 <div class="segmented" role="radiogroup" data-testid="opt-effort">
                   <For each={efforts}>
                     {(e) => (
-                      <button type="button" role="radio" aria-checked={effort() === e.id} classList={{ on: effort() === e.id }} title={e.hint()} onClick={() => setEffort(e.id)}>
+                      <button type="button" role="radio" disabled={!!chat.requestedEffort} aria-checked={effort() === e.id} classList={{ on: effort() === e.id }} title={e.hint()} onClick={() => setEffort(e.id)}>
                         {e.label()}
                       </button>
                     )}

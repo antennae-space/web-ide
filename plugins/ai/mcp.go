@@ -38,23 +38,22 @@ func (s *A) mcpTools() []plugins.MCPTool {
 			Description: "Starts a Build conversation linked to a To do or In progress ticket in its worktree. Call kanban_start first if the ticket has no worktree. Returns the conversation id for kanban_conversation, kanban_reply and kanban_answer.",
 			Props: map[string]any{"id": ticketID,
 				"server": plugins.Str("Model server id (default: the one of the assistant settings)"),
-				"model":  plugins.Str("Model (default: the one of the assistant settings)")},
-			Run: ticketTool(s, func(ctx context.Context, sc plugins.MCPScope, id int64, a struct{ Server, Model string }) (string, error) {
-				dc, err := s.developChat(ctx, sc, id, a.Server, a.Model)
+				"model":  plugins.Str("Model (default: the one of the assistant settings)"),
+				"effort": plugins.Str(mcpEffortDescription)},
+			Run: ticketTool(s, func(ctx context.Context, sc plugins.MCPScope, id int64, a struct{ Server, Model, Effort string }) (string, error) {
+				dc, err := s.developChat(ctx, sc, id, a.Server, a.Model, a.Effort)
 				if err != nil {
 					return "", err
 				}
 				if dc.Delegation != nil {
-					if err := s.startMCPDelegation(sc, dc, 0); err != nil {
-						return "", err
-					}
-					return delegationText(sc, dc, "running"), nil
+					return s.startMCPDelegation(sc, dc, 0)
 				}
+				policy := effortPolicy(dc, opt(dc))
 				if err := s.startRun(chatLocOf(sc.Root), sc.Root.ID, dc.Ticket.Project, sc.Lang, dc, 0); err != nil {
 					return "", err
 				}
-				return fmt.Sprintf("Development of ticket #%d started: conversation %s.\n"+
-					"Read it with kanban_conversation, guide it with kanban_reply, and answer its questions with kanban_answer.", id, dc.ID), nil
+				return fmt.Sprintf("Development of ticket #%d started: conversation %s. Effort policy %s.\n"+
+					"Read it with kanban_conversation, guide it with kanban_reply, and answer its questions with kanban_answer.", id, dc.ID, policy), nil
 			}),
 		},
 		{
@@ -82,7 +81,7 @@ func (s *A) mcpTools() []plugins.MCPTool {
 				}
 				linked := t.linked(a.Chat)
 				if info, entries, ok := s.ticketSession(sc.Root.ID, t.ID, t.Parent); !linked && ok && info.ID == a.Chat {
-					return acpThreadText(info, entries, a.Last, a.Tools, 0), nil
+					return sessionHead(info) + acpThreadText(info, entries, a.Last, a.Tools, 0), nil
 				}
 				if !linked {
 					return "", fmt.Errorf("conversation %s is not linked to ticket #%d", a.Chat, id)
@@ -208,7 +207,7 @@ func (s *A) ticketChatProject(ctx context.Context, sc plugins.MCPScope, t *kbTic
 	return sc.Root.ID
 }
 
-func (s *A) developChat(ctx context.Context, sc plugins.MCPScope, id int64, server, model string) (*engine.Chat, error) {
+func (s *A) developChat(ctx context.Context, sc plugins.MCPScope, id int64, server, model, requestedEffort string) (*engine.Chat, error) {
 	t, err := s.kanbanGet(ctx, sc.Root.ID, id)
 	if err != nil {
 		return nil, err
@@ -278,6 +277,9 @@ func (s *A) developChat(ctx context.Context, sc plugins.MCPScope, id int64, serv
 	if sc.ACPParent != "" {
 		chat.Delegation = &engine.Delegation{Parent: sc.ACPParent}
 	}
+	if err := s.setLaunchEffort(ctx, chat, requestedEffort); err != nil {
+		return nil, err
+	}
 	chat.AddUser(&engine.Message{Role: "user", Content: assistant.String(text), Display: text, Author: assistant.AuthorClaude})
 	return chat, nil
 }
@@ -317,7 +319,9 @@ func (s *A) reply(sc plugins.MCPScope, loc llm.ChatLocation, root, project, lang
 				if err := s.publish(r, -1); err != nil {
 					return "", err
 				}
-				return delegationText(sc, r.chat, r.chat.Delegation.State), nil
+				receipt := delegationReceipt(sc, r.chat)
+				receipt.Turn, receipt.State = r.turn, r.chat.Delegation.State
+				return delegationJSON(receipt), nil
 			}
 			r.chat.MCPProject = r.project
 			r.chat.Queue = append(r.chat.Queue, engine.QueuedMessage{ID: assistant.NewID(), Text: text, Author: author})
@@ -345,10 +349,7 @@ func (s *A) reply(sc plugins.MCPScope, loc llm.ChatLocation, root, project, lang
 	from := minFrom(len(chat.Messages), skipQuestions(chat))
 	chat.AddUser(&engine.Message{Role: "user", Content: assistant.String(text), Display: text, Author: author})
 	if chat.Delegation != nil {
-		if err := s.startMCPDelegation(sc, chat, from); err != nil {
-			return "", err
-		}
-		return delegationText(sc, chat, "running"), nil
+		return s.startMCPDelegation(sc, chat, from)
 	}
 	if err := s.startRun(loc, root, project, lang, chat, from); err != nil {
 		return "", err
@@ -401,10 +402,7 @@ func (s *A) answer(sc plugins.MCPScope, loc llm.ChatLocation, root, project, lan
 		if len(m.Content) > delegationPromptBytes {
 			return "", i18n.New("Assistant delegation input exceeds 16 KiB")
 		}
-		if err := s.startMCPDelegation(sc, chat, index); err != nil {
-			return "", err
-		}
-		return delegationText(sc, chat, "running"), nil
+		return s.startMCPDelegation(sc, chat, index)
 	}
 	if err := s.startRun(loc, root, project, lang, chat, index); err != nil {
 		return "", err
@@ -445,46 +443,11 @@ func pendingQuestions(c *engine.Chat, instruction string) string {
 // conversationText is what Claude Code reads of a conversation: the last messages only when
 // last > 0, and the tool calls, their errors and the failed answers with tools.
 func conversationText(raw json.RawMessage, last int, tools bool) string {
-	var chat struct {
-		Title    string `json:"title"`
-		Messages []struct {
-			Role      string          `json:"role"`
-			Content   json.RawMessage `json:"content"`
-			Display   string          `json:"display"`
-			Kind      string          `json:"kind"`
-			Author    string          `json:"author"`
-			ToolCalls []struct {
-				ID       string `json:"id"`
-				Function struct {
-					Name      string `json:"name"`
-					Arguments string `json:"arguments"`
-				} `json:"function"`
-			} `json:"tool_calls"`
-			ToolCallID string `json:"tool_call_id"`
-			AskState   string `json:"askState"`
-			Name       string `json:"name"`
-			Status     string `json:"status"`
-			Error      string `json:"error"`
-		} `json:"messages"`
-	}
+	var chat engine.Chat
 	_ = json.Unmarshal(raw, &chat)
-	text := func(c json.RawMessage) string {
-		var s string
-		if json.Unmarshal(c, &s) == nil {
-			return s
-		}
-		var parts []struct{ Type, Text string }
-		_ = json.Unmarshal(c, &parts)
-		var out []string
-		for _, p := range parts {
-			if p.Type == "text" {
-				out = append(out, p.Text)
-			}
-		}
-		return strings.Join(out, "\n")
-	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "# Conversation: %s\n", chat.Title)
+	fmt.Fprintln(&b, mcpEffortDetails(&chat))
 	asks := map[string]bool{}
 	msgs := chat.Messages
 	if last > 0 && last < len(msgs) {
@@ -492,11 +455,14 @@ func conversationText(raw json.RawMessage, last int, tools bool) string {
 		msgs = msgs[len(msgs)-last:]
 	}
 	for _, m := range msgs {
+		if m == nil {
+			continue
+		}
 		switch m.Role {
 		case "user":
 			t := m.Display
 			if t == "" {
-				t = text(m.Content)
+				t = assistant.ContentText(m.Content)
 			}
 			label := "User"
 			if m.Author == assistant.AuthorClaude {
@@ -509,8 +475,11 @@ func conversationText(raw json.RawMessage, last int, tools bool) string {
 			}
 			fmt.Fprintf(&b, "\n## %s\n%s\n", label, strings.TrimSpace(t))
 		case "assistant":
-			if t := strings.TrimSpace(text(m.Content)); t != "" {
+			if t := strings.TrimSpace(assistant.ContentText(m.Content)); t != "" {
 				fmt.Fprintf(&b, "\n## Assistant\n%s\n", t)
+				if m.RequestEffort != "" {
+					fmt.Fprintf(&b, "Step effort %s (template input %s)\n", m.Effort, m.RequestEffort)
+				}
 			}
 			for _, c := range m.ToolCalls {
 				if c.Function.Name == "ask_user" {
@@ -526,11 +495,11 @@ func conversationText(raw json.RawMessage, last int, tools bool) string {
 		case "tool":
 			switch {
 			case asks[m.ToolCallID] && m.AskState != "pending":
-				fmt.Fprintf(&b, "\n## Answers of the user\n%s\n", strings.TrimSpace(text(m.Content)))
+				fmt.Fprintf(&b, "\n## Answers of the user\n%s\n", strings.TrimSpace(assistant.ContentText(m.Content)))
 			case tools && (m.Name == "agent_note" || m.Name == "agent_report"):
 				// The note itself is in the call; its result says nothing more.
-			case tools && (m.Status == "error" || m.Status == "denied" || strings.HasPrefix(text(m.Content), "Interrupted")):
-				fmt.Fprintf(&b, "  → %s: %s\n", m.Status, assistant.Cut(strings.TrimSpace(text(m.Content)), 300))
+			case tools && (m.Status == "error" || m.Status == "denied" || strings.HasPrefix(assistant.ContentText(m.Content), "Interrupted")):
+				fmt.Fprintf(&b, "  → %s: %s\n", m.Status, assistant.Cut(strings.TrimSpace(assistant.ContentText(m.Content)), 300))
 			}
 		}
 	}

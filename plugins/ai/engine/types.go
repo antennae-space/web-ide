@@ -43,6 +43,8 @@ type Chat struct {
 	Ticket         *TicketLink `json:"ticket,omitempty"`
 	// Options of the user for this conversation, sent with each message.
 	Options *assistant.Options `json:"options,omitempty"`
+	// RequestedEffort is the explicit MCP launch policy for this conversation.
+	RequestedEffort string `json:"requestedEffort,omitempty"`
 	// Approval waiting for the user (a file change, a command).
 	Approval *Approval `json:"approval,omitempty"`
 	// Parent: the conversation that started this one as a sub-agent (subagents.go), and its
@@ -114,8 +116,9 @@ type NestedFile struct {
 type Running struct {
 	Stream string `json:"stream,omitempty"`
 	// StartedAt: when the completion was asked (Unix ms); Effort: its reasoning effort.
-	StartedAt int64  `json:"startedAt,omitempty"`
-	Effort    string `json:"effort,omitempty"`
+	StartedAt     int64  `json:"startedAt,omitempty"`
+	Effort        string `json:"effort,omitempty"`
+	RequestEffort string `json:"requestEffort,omitempty"`
 	// The command of the tool call running, in the keeper: a process (bash) or a console
 	// (run_command), and its deadline (Unix ms).
 	Proc    string `json:"proc,omitempty"`
@@ -173,11 +176,12 @@ type Message struct {
 	// Stuck: an answer that looped in its reasoning, or ended in it without text nor action.
 	Stuck bool `json:"stuck,omitempty"`
 	// Resumed: a failed answer a resume went on from; shown, not sent back to the model.
-	Resumed    bool   `json:"resumed,omitempty"`
-	Kind       string `json:"kind,omitempty"`
-	Summarized int    `json:"summarized,omitempty"`
-	ThinkMs    int64  `json:"thinkMs,omitempty"`
-	Effort     string `json:"effort,omitempty"` // reasoning effort of the answer
+	Resumed       bool   `json:"resumed,omitempty"`
+	Kind          string `json:"kind,omitempty"`
+	Summarized    int    `json:"summarized,omitempty"`
+	ThinkMs       int64  `json:"thinkMs,omitempty"`
+	Effort        string `json:"effort,omitempty"`        // reasoning effort of the answer
+	RequestEffort string `json:"requestEffort,omitempty"` // confirmed template capability and completed request
 	// At: when the message was added (Unix ms; for an answer, the end of its generation).
 	At int64 `json:"at,omitempty"`
 	// WaitMs: time a tool call waited for the approval of the user (within its ElapsedMs).

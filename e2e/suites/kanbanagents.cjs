@@ -84,7 +84,7 @@ run(async ({ page }) => {
   const devDenied = await mcp('agent_list', { cwd }, mcpToken())
   assert(devDenied.result.isError && say(devDenied).includes('unavailable'), 'the agent tools are for the Supervisor profile: ' + say(devDenied))
   const providers = await mcp('agent_providers', { cwd }, sup)
-  assert(!providers.result.isError && say(providers).includes('- claude (Claude Code): installed'), 'agent_providers: ' + say(providers))
+  assert(!providers.result.isError && say(providers).includes('- claude (Claude Code): installed') && say(providers).includes('opus effort: low | high (ACP thought_level, config id effort)'), 'agent_providers: ' + say(providers))
   const listed = say(await mcp('agent_list', { cwd, ticket: 1 }, sup))
   const sid = listed.match(/id (\S+) /)[1]
   assert(listed.includes('ticket #1') && listed.includes('model opus') && listed.includes('Claude Code'), 'agent_list: ' + listed)
@@ -98,7 +98,7 @@ run(async ({ page }) => {
   // its edit, and the permission is answered in the thread of the session.
   const asked = await mcp('agent_send', { cwd, session: sid, message: 'permission later' }, sup)
   assert(!asked.result.isError, 'agent_send a permission: ' + say(asked))
-  const busy = await mcp('agent_start', { cwd, id: 1, provider: 'claude', model: 'opus' }, sup)
+  const busy = await mcp('agent_start', { cwd, id: 1, provider: 'claude', model: 'opus', effort: 'low' }, sup)
   assert(busy.result.isError && say(busy).includes('already has an active development (session ' + sid), 'one development per ticket: ' + say(busy))
   await kp.waitForSelector('[data-testid=agent-permission][data-outcome=""]', { timeout: 15000 })
   await kp.click('[data-testid=agent-permission][data-outcome=""] [data-testid=agent-option-allow-once]')
@@ -107,9 +107,9 @@ run(async ({ page }) => {
   // A step of the lineage runs in the worktree of its root; the model it asks is applied
   // before its first prompt, and a stop cancels its turn. The session starts in the list of the
   // project's sessions, where the IDE opens its tab.
-  const stepStart = say(await mcp('agent_start', { cwd, id: 3, provider: 'claude', model: 'sonnet' }, sup))
+  const stepStart = say(await mcp('agent_start', { cwd, id: 3, provider: 'claude', model: 'sonnet', effort: 'medium' }, sup))
   const stepID = stepStart.match(/Session (\S+) of ticket #3/)[1]
-  assert(stepStart.includes('Model sonnet, applied before the first prompt') && stepStart.includes('Its first prompt is the ticket briefing'), 'agent_start on the step: ' + stepStart)
+  assert(stepStart.includes('Requested model: sonnet. Requested effort: medium. Launch configuration is pending.') && stepStart.includes('Its first prompt is the ticket briefing'), 'agent_start on the step: ' + stepStart)
   await kp.click('[data-testid=agent-sessions-open]')
   const row = '[data-testid=agent-session-row]:has-text("#3 A step of this ticket")'
   await kp.waitForSelector(row, { timeout: 15000 })
@@ -117,7 +117,11 @@ run(async ({ page }) => {
   await kp.waitForSelector(`${row}[data-state=ready]`, { timeout: 15000 })
   await kp.click(`${row} .agent-session-open`)
   await kp.waitForSelector(`${tab} .tab-title:has-text("#3 A step of this ticket")`, { timeout: 15000 })
-  await kp.waitForSelector('[data-testid=agent-message]:has-text("Briefing received (ticket #3)")', { timeout: 15000 })
+  await kp.waitForSelector('[data-testid=agent-message]:has-text("Prompt configuration: sonnet/medium")', { timeout: 15000 })
+  const effortTitle = await kp.getAttribute('[data-testid=agent-effort]', 'title')
+  assert(effortTitle.includes('Requested effort: medium') && effortTitle.includes('Effective effort: medium'), 'Agents shows the requested and confirmed effort')
+  const configured = say(await mcp('agent_read', { cwd, session: stepID }, sup))
+  assert(configured.includes('requested effort medium, effective effort medium') && configured.includes('Prompt configuration: sonnet/medium'), 'agent_read agrees with the IDE and the first prompt')
   const stopped = say(await mcp('agent_stop', { cwd, session: stepID }, sup))
   assert(stopped.includes('cancelled'), 'agent_stop: ' + stopped)
   await kp.waitForSelector(`${tab}[data-state=ready]:has-text("#3 A step of this ticket")`, { timeout: 15000 })

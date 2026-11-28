@@ -234,7 +234,7 @@ type agentsCap struct{ s *A }
 
 // developTicket schedules the work of a ticket in its session, in the project of its worktree:
 // the path shared by the Kanban UI (caps.Agents) and the MCP supervisor tools. It reuses the
-// idle session of the ticket when the provider and the model match, else opens a new one. The
+// idle session of the ticket when the provider and requested configuration match, else opens a new one. The
 // ticket is reserved before the first prompt is scheduled, so that a second development of the
 // same ticket fails cleanly.
 func (s *A) developTicket(project, agent string, t caps.TicketBrief) (caps.AgentSession, bool, error) {
@@ -266,24 +266,23 @@ func (s *A) developTicket(project, agent string, t caps.TicketBrief) (caps.Agent
 			s.devReserve.release(key, id)
 			return caps.AgentSession{}, false, i18n.Errorf("ticket #%d has a development running (session %s, %s)", t.ID, info.ID, info.State)
 		}
-		if info.Agent != agent || (t.Model != "" && info.Model() != t.Model) {
+		if info.Agent != agent || info.State != acp.Ready {
 			continue
-		}
-		if info.State == acp.Failed {
-			continue // its end is in the thread: a retry opens a new session
 		}
 		sess, err := m.Get(info.ID)
 		if err != nil {
 			break
 		}
-		s.devReserve.setOwner(key, info.ID)
-		if err := sess.Prompt(prompt); err != nil {
+		matched, reused, err := sess.PromptMatching(prompt, t.Model, t.Effort, func() { s.devReserve.setOwner(key, info.ID) })
+		if err != nil {
 			s.devReserve.release(key, info.ID)
 			return caps.AgentSession{}, false, err
 		}
-		return sessionOf(info), false, nil
+		if reused {
+			return sessionOf(matched), false, nil
+		}
 	}
-	info, err := m.CreateWith(agent, "", acp.Options{ID: id, Title: "#" + strconv.FormatInt(t.ID, 10) + " " + t.Title, Ticket: t.ID, Prompt: prompt, Model: t.Model})
+	info, err := m.CreateWith(agent, "", acp.Options{ID: id, Title: "#" + strconv.FormatInt(t.ID, 10) + " " + t.Title, Ticket: t.ID, Prompt: prompt, Model: t.Model, Effort: t.Effort})
 	if err != nil {
 		s.devReserve.release(key, id)
 		return caps.AgentSession{}, false, err
@@ -332,5 +331,5 @@ func (s *A) ticketSession(root string, id, parent int64) (acp.Info, []acp.Entry,
 }
 
 func sessionOf(info acp.Info) caps.AgentSession {
-	return caps.AgentSession{ID: info.ID, Name: info.Name, Title: info.Title, State: info.State}
+	return caps.AgentSession{ID: info.ID, Name: info.Name, Title: info.Title, State: info.State, Model: info.Model(), Effort: info.Effort()}
 }

@@ -54,15 +54,38 @@ func TestEffortFor(t *testing.T) {
 	}
 }
 
+func TestRequestedEffortOverridesTicketPolicy(t *testing.T) {
+	think := true
+	c := &engine.Chat{
+		Ticket:   &engine.TicketLink{Effort: "low"},
+		Options:  &assistant.Options{Effort: "medium", Think: &think, EffortTool: true, PlanModel: "plan-model", ActiveFile: "main.go"},
+		Messages: []*engine.Message{{Role: "user"}, {Role: "assistant"}, {Role: "tool", Name: "set_effort", Status: "ok", Effort: "medium"}},
+	}
+	if got := effortFor(c, opt(c)); got != "low" {
+		t.Fatalf("omitted override: %s", got)
+	}
+	options := *c.Options
+	c.RequestedEffort = "xhigh"
+	if got := effortFor(c, opt(c)); got != "xhigh" || dynamicEffort(opt(c)) {
+		t.Fatalf("fixed override: %s", got)
+	}
+	c.RequestedEffort = "auto"
+	o := opt(c)
+	if got := effortFor(c, o); got != "medium" || !dynamicEffort(o) || !o.EffortTool || o.Think != &think ||
+		o.PlanModel != "plan-model" || o.ActiveFile != "main.go" || c.Options.Effort != options.Effort {
+		t.Fatalf("dynamic override or options: %s, %+v, %+v", got, o, c.Options)
+	}
+}
+
 // A local model keeps the first effort of the conversation; a change is a note after the last
 // message sent, a system turn or text appended to it (#217).
 func TestLocalEffort(t *testing.T) {
 	c := &engine.Chat{Messages: []*engine.Message{{Role: "user", Content: assistant.String("go")}}}
-	if got := localEffort(c, "qwen", "xhigh", false); got != "xhigh" || c.Effort != "xhigh" || c.Messages[0].EffortNote != nil {
+	if got, applied := localEffort(c, "qwen", "xhigh", false); !applied || got != "xhigh" || c.Effort != "xhigh" || c.Messages[0].EffortNote != nil {
 		t.Fatalf("first effort: %s %+v", got, c.Messages[0])
 	}
 	c.Messages = append(c.Messages, &engine.Message{Role: "assistant"}, &engine.Message{Role: "tool", Content: assistant.String("un")})
-	if got := localEffort(c, "qwen", "medium", false); got != "xhigh" || c.Messages[2].EffortNote == nil || c.Messages[2].EffortNote.Level != "medium" {
+	if got, applied := localEffort(c, "qwen", "medium", false); !applied || got != "xhigh" || c.Messages[2].EffortNote == nil || c.Messages[2].EffortNote.Level != "medium" {
 		t.Fatalf("a change: %s %+v", got, c.Messages[2])
 	}
 	// The same effort again: no new note.
@@ -87,6 +110,13 @@ func TestLocalEffort(t *testing.T) {
 	out = apiMessages("sys", d.Messages, false)
 	if len(out) != 5 || out[4].Role != "system" || !strings.HasPrefix(assistant.ContentText(out[4].Content), "Reasoning Effort: 50 (range 1-100") || assistant.ContentText(out[3].Content) != "un" {
 		t.Fatalf("system turn: %+v", out)
+	}
+}
+
+func TestUnsentLocalEffort(t *testing.T) {
+	c := &engine.Chat{Effort: "xhigh", Messages: []*engine.Message{{Role: "assistant", Content: assistant.String("answer")}}}
+	if input, applied := localEffort(c, "qwen", "low", false); input != "xhigh" || applied || c.Messages[0].EffortNote != nil {
+		t.Fatalf("the requested step is absent from the input: %s (%t)", input, applied)
 	}
 }
 

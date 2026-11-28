@@ -145,7 +145,7 @@ func TestMCPDevelop(t *testing.T) {
 	if err := s.LLM.Select("srv", "m1"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.developChat(context.Background(), sc, 5, "nope", "x"); err == nil || !strings.Contains(err.Error(), "unknown model server") {
+	if _, err := s.developChat(context.Background(), sc, 5, "nope", "x", ""); err == nil || !strings.Contains(err.Error(), "unknown model server") {
 		t.Fatalf("unknown server: %v", err)
 	}
 	if _, err := call(6); err == nil || !strings.Contains(err.Error(), "call kanban_start first") {
@@ -165,7 +165,7 @@ func TestMCPDevelop(t *testing.T) {
 	s.assistants.mu.Unlock()
 
 	// The chat built, as the Kanban starts it from a window.
-	c, err := s.developChat(context.Background(), sc, 5, "", "")
+	c, err := s.developChat(context.Background(), sc, 5, "", "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -179,13 +179,13 @@ func TestMCPDevelop(t *testing.T) {
 		t.Fatalf("first message: %+v", c.Messages)
 	}
 
-	step, err := s.developChat(context.Background(), sc, 9, "", "custom")
+	step, err := s.developChat(context.Background(), sc, 9, "", "custom", "")
 	if err != nil || step.Ticket.Project != c.Ticket.Project || step.Model != "custom" || step.Server != "srv" {
 		t.Fatalf("lineage step: %+v, %v", step, err)
 	}
 	outside := sc
 	outside.AllowsProject = func(project, root string) bool { return project == root }
-	if _, err := s.developChat(context.Background(), outside, 9, "", ""); err == nil || !strings.Contains(err.Error(), "outside the MCP grant") {
+	if _, err := s.developChat(context.Background(), outside, 9, "", "", ""); err == nil || !strings.Contains(err.Error(), "outside the MCP grant") {
 		t.Fatalf("outside worktree grant: %v", err)
 	}
 

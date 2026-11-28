@@ -74,6 +74,8 @@ type Options struct {
 	Prompt string
 	// Model is the model asked for the session, applied before the first prompt.
 	Model string
+	// Effort is the provider value asked for the session, applied after the model.
+	Effort string
 }
 
 type Manager struct {
@@ -224,7 +226,10 @@ func (m *Manager) restore() {
 		}
 		s := m.newSession(sv.Info)
 		s.th.Entries, s.acp, s.canLoad, s.nextID, s.first = sv.Entries, sv.ACP, sv.CanLoad, sv.NextID, sv.First
-		s.wantModel = sv.Model
+		if s.info.RequestedModel == "" {
+			s.info.RequestedModel = sv.Model
+		}
+		s.launchPending = sv.LaunchPending || sv.First != ""
 		s.caps, s.queue, s.images = sv.Caps, sv.Queue, sv.Images
 		s.reportedCost, s.subscription = sv.ReportedCost, sv.Subscription
 		s.info.Subscription = s.subscription
@@ -294,7 +299,7 @@ func (m *Manager) adopt(s *Session, sv saved, p keeper.Proc) bool {
 }
 
 func (m *Manager) newSession(info Info) *Session {
-	return &Session{m: m, q: newQueue(), info: info, pending: map[int64]chan response{}, th: thread{tools: map[string]int{}, plan: -1}}
+	return &Session{m: m, q: newQueue(), info: info, pending: map[int64]pendingCall{}, th: thread{tools: map[string]int{}, plan: -1}}
 }
 
 // ---------- API ----------
@@ -321,8 +326,9 @@ func (m *Manager) CreateWith(agent, cwd string, o Options) (Info, error) {
 	if o.ID == "" {
 		o.ID = newID()
 	}
-	s := m.newSession(Info{ID: o.ID, Agent: agent, Name: a.Name, Title: title, Cwd: cwd, State: Starting, Started: time.Now().UnixMilli(), Ticket: o.Ticket})
-	s.first, s.wantModel = o.Prompt, o.Model
+	s := m.newSession(Info{ID: o.ID, Agent: agent, Name: a.Name, Title: title, Cwd: cwd, State: Starting, Started: time.Now().UnixMilli(), Ticket: o.Ticket, RequestedModel: o.Model, RequestedEffort: o.Effort})
+	s.first = o.Prompt
+	s.launchPending = o.Model != "" || o.Effort != ""
 	_ = os.MkdirAll(m.Dir, 0o700)
 	_ = os.WriteFile(m.logFile(s.info.ID), nil, 0o600)
 	m.mu.Lock()
@@ -331,8 +337,9 @@ func (m *Manager) CreateWith(agent, cwd string, o Options) (Info, error) {
 	s.mu.Lock()
 	m.write(s.snapshot())
 	s.mu.Unlock()
+	info := s.Info()
 	go s.start(false)
-	return s.Info(), nil
+	return info, nil
 }
 
 func (m *Manager) Get(id string) (*Session, error) {
@@ -383,8 +390,8 @@ func (m *Manager) Close(id string) error {
 		s.proc.Kill()
 		s.proc = nil
 	}
-	for pid, ch := range s.pending {
-		close(ch)
+	for pid, pending := range s.pending {
+		close(pending.answer)
 		delete(s.pending, pid)
 	}
 	s.mu.Unlock()

@@ -85,6 +85,8 @@ interface Update {
   title: string
   mode?: Mode
   ticket?: Chat['ticket']
+  requestedEffort?: Chat['requestedEffort']
+  effortPolicy?: Chat['effortPolicy']
   queue: Chat['queue']
   approval?: Chat['approval']
   resetAt?: number
@@ -137,6 +139,8 @@ on('assistant.update', (u: Update) => {
       c.title = u.title
       c.mode = u.mode
       c.ticket = u.ticket
+      c.requestedEffort = u.requestedEffort
+      c.effortPolicy = u.effortPolicy
       c.queue = u.queue ?? []
       c.resetAt = u.resetAt
       c.nested = u.nested
@@ -341,7 +345,7 @@ export function assistantOptions() {
   return {
     autoApply: prefs.autoApply,
     think: prefs.think,
-    effort: chat.ticket?.effort ?? prefs.effort,
+    effort: chat.requestedEffort ?? chat.ticket?.effort ?? prefs.effort,
     effortTool: prefs.effortTool,
     tools: prefs.tools,
     autoCompact: prefs.autoCompact,

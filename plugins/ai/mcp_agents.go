@@ -28,16 +28,17 @@ func (s *A) agentMCPTools() []plugins.MCPTool {
 	return []plugins.MCPTool{
 		{
 			Name:        "agent_providers",
-			Description: "Lists the CLI agent providers the IDE can run through ACP on this machine, and the models each one selects where a session of this project tells them. Only provider and model ids go to agent_start.",
+			Description: "Lists the CLI agent providers the IDE can run through ACP on this machine, and the models and effort values announced by sessions in this project.",
 			Run:         s.mcpProviders,
 		},
 		{
 			Name:        "agent_start",
-			Description: "Starts the development of a ticket by a CLI agent, in its worktree: the ticket's briefing is its first prompt, then your message. The ticket must have a worktree (start its development in the IDE first) and be the step to develop of its lineage; cwd must be that worktree. Answers the session id at once while the agent initializes; one development per ticket.",
+			Description: "Starts the development of a ticket by a CLI agent, in its worktree: the ticket's briefing is its first prompt, then your message. The ticket must have a worktree (start its development in the IDE first) and be the step to develop of its lineage; cwd must be that worktree. Answers the session id at once while the agent initializes; use agent_read for confirmation or errors. One development per ticket.",
 			Props: map[string]any{
 				"id":       map[string]any{"type": "integer", "description": "Ticket number"},
 				"provider": plugins.Str("Provider id from agent_providers (claude, codex, opencode, pi)"),
 				"model":    plugins.Str("Model id, optional: applied and confirmed before the first prompt"),
+				"effort":   plugins.Str("Reasoning effort value id from the provider for this model, optional. See agent_providers."),
 				"message":  plugins.Str("Your words to the developer, sent after the briefing (optional)"),
 			},
 			Required: []string{"id", "provider"},
@@ -45,7 +46,7 @@ func (s *A) agentMCPTools() []plugins.MCPTool {
 		},
 		{
 			Name:        "agent_list",
-			Description: "Lists the agent sessions of the project of cwd: their state, provider, model, ticket, queued prompts and statistics. Bounded by limit.",
+			Description: "Lists the agent sessions of the project of cwd: their state, provider, model, reasoning effort, ticket, queued prompts and statistics. Bounded by limit.",
 			Props: map[string]any{
 				"ticket": map[string]any{"type": "integer", "description": "Only the sessions of this ticket"},
 				"limit":  map[string]any{"type": "integer", "description": "Maximum sessions, default 20"},
@@ -97,15 +98,30 @@ func (s *A) agentsHere(sc plugins.MCPScope) (*acp.Manager, error) {
 func (s *A) mcpProviders(_ context.Context, sc plugins.MCPScope, _ json.RawMessage) (string, error) {
 	m, err := s.agentsHere(sc)
 	seen := map[string][]string{}
+	efforts := map[string][]string{}
 	if err == nil {
 		for _, info := range m.List() {
+			if info.State == acp.Starting {
+				continue
+			}
 			if v := info.Model(); v != "" && !slices.Contains(seen[info.Agent], v) {
 				seen[info.Agent] = append(seen[info.Agent], v)
+			}
+			opt, source := info.EffortOption()
+			if vals := opt.Values(); len(vals) > 0 {
+				model := info.Model()
+				if model == "" {
+					model = "(model unknown)"
+				}
+				line := fmt.Sprintf("  - %s effort: %s (ACP %s, config id %s)", model, strings.Join(vals, " | "), source, opt.ID)
+				if !slices.Contains(efforts[info.Agent], line) {
+					efforts[info.Agent] = append(efforts[info.Agent], line)
+				}
 			}
 		}
 	}
 	var b strings.Builder
-	b.WriteString("Providers the IDE runs through ACP, and the models a session of this project tells:\n")
+	b.WriteString("Providers the IDE runs through ACP, with model and effort options observed in this project:\n")
 	for _, a := range (acp.Catalog{Dir: s.Store.Path("acp")}).List() {
 		install := "installed"
 		if !a.Installed {
@@ -124,6 +140,9 @@ func (s *A) mcpProviders(_ context.Context, sc plugins.MCPScope, _ json.RawMessa
 			line += ", models announced when a session opens"
 		}
 		b.WriteString(line + "\n")
+		for _, effort := range efforts[a.ID] {
+			b.WriteString(effort + "\n")
+		}
 	}
 	return strings.TrimSuffix(b.String(), "\n"), nil
 }
@@ -133,6 +152,7 @@ func (s *A) mcpAgentStart(ctx context.Context, sc plugins.MCPScope, raw json.Raw
 		ID       int64
 		Provider string
 		Model    string
+		Effort   string
 		Message  string
 	}](raw)
 	if err != nil {
@@ -179,7 +199,7 @@ func (s *A) mcpAgentStart(ctx context.Context, sc plugins.MCPScope, raw json.Raw
 	if step.ID != a.ID {
 		return "", i18n.Errorf("ticket #%d is not the step to develop of its lineage: the active step is #%d", a.ID, step.ID)
 	}
-	// The provider must be installed; the model is applied by the session before its first
+	// The provider must be installed; launch configuration is applied by the session before its first
 	// prompt, and the session carries its error.
 	if _, err := (acp.Catalog{Dir: s.Store.Path("acp")}).Command(a.Provider); err != nil {
 		return "", err
@@ -192,17 +212,29 @@ func (s *A) mcpAgentStart(ctx context.Context, sc plugins.MCPScope, raw json.Raw
 	}
 	sess, created, err := s.developTicket(child, a.Provider, caps.TicketBrief{
 		ID: t.ID, Parent: t.Parent, Role: "dev", Title: t.Title, Branch: t.Branch,
-		Markdown: md.Markdown, Text: a.Message, Model: a.Model})
+		Markdown: md.Markdown, Text: a.Message, Model: a.Model, Effort: a.Effort})
 	if err != nil {
 		return "", err
 	}
 	line := fmt.Sprintf("Session %s of ticket #%d in %s: %s, %s.", sess.ID, t.ID, root.Worktree, sess.Name, sess.State)
 	if a.Model != "" {
-		line += " Model " + a.Model + ", applied before the first prompt."
+		line += fmt.Sprintf(" Requested model: %s.", a.Model)
+	}
+	if a.Effort != "" {
+		line += fmt.Sprintf(" Requested effort: %s.", a.Effort)
 	}
 	if created {
+		if a.Model != "" || a.Effort != "" {
+			line += " Launch configuration is pending."
+		}
 		line += " Its first prompt is the ticket briefing."
 	} else {
+		if sess.Model != "" {
+			line += fmt.Sprintf(" Effective model: %s.", sess.Model)
+		}
+		if sess.Effort != "" {
+			line += fmt.Sprintf(" Effective effort: %s.", sess.Effort)
+		}
 		line += " Its prompt is sent now."
 	}
 	return line + " The session is visible in the Agents tool of the IDE, and its permission questions in the Questions tool: read them and its thread with agent_read.", nil
@@ -321,8 +353,17 @@ func (s *A) mcpAgentStop(_ context.Context, sc plugins.MCPScope, raw json.RawMes
 // sessionLine is one agent session as agent_list gives it.
 func sessionLine(info acp.Info) string {
 	line := fmt.Sprintf("id %s | %s | %s | %s", info.ID, assistant.Cut(info.Title, 60), info.Name, info.State)
-	if m := info.Model(); m != "" {
+	if m := info.Model(); m != "" && info.State != acp.Starting {
 		line += " | model " + m
+	}
+	if info.RequestedModel != "" {
+		line += " | requested model " + info.RequestedModel
+	}
+	if info.RequestedEffort != "" {
+		line += " | requested effort " + info.RequestedEffort
+	}
+	if effort := info.Effort(); effort != "" {
+		line += " | effective effort " + effort
 	}
 	if info.Ticket != 0 {
 		line += fmt.Sprintf(" | ticket #%d", info.Ticket)
@@ -342,8 +383,17 @@ func sessionLine(info acp.Info) string {
 // sessionHead is what a bounded read says of a session before its thread.
 func sessionHead(info acp.Info) string {
 	line := fmt.Sprintf("Session %s (%s, %s)", info.ID, info.Name, info.State)
-	if m := info.Model(); m != "" {
+	if m := info.Model(); m != "" && info.State != acp.Starting {
 		line += ", model " + m
+	}
+	if info.RequestedModel != "" {
+		line += ", requested model " + info.RequestedModel
+	}
+	if info.RequestedEffort != "" {
+		line += ", requested effort " + info.RequestedEffort
+	}
+	if effort := info.Effort(); effort != "" {
+		line += ", effective effort " + effort
 	}
 	if info.Ticket != 0 {
 		line += fmt.Sprintf(", ticket #%d", info.Ticket)

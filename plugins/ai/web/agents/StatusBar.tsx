@@ -4,7 +4,7 @@
 // its worktree and the role on it. The tooltip details them, with the total of the ticket
 // (its other sessions included).
 import { createResource, Show } from 'solid-js'
-import { RoleBadge, roleFor, TicketButton } from '../llm/TopBar'
+import { EffortStatus, RoleBadge, roleFor, TicketButton } from '../llm/TopBar'
 import { QuotaPart } from '../llm/QuotaPart'
 import { ticketOf } from './AgentStats'
 import { sessions } from './state'
@@ -41,6 +41,17 @@ export function AgentStatusBar(props: { id: string; onStats?: () => void; narrow
           </span>
         </Show>
       </button>
+      <Show when={info()?.effectiveEffort || info()?.requestedEffort}>
+        <EffortStatus
+          value={info()?.state === 'starting' ? t('Effort pending') : info()?.effectiveEffort ?? t('Requested effort: {value}', { value: info()?.requestedEffort ?? '' })}
+          details={[
+            info()?.requestedEffort ? t('Requested effort: {value}', { value: info()?.requestedEffort ?? '' }) : '',
+            info()?.effectiveEffort ? t('Effective effort: {value}', { value: info()?.effectiveEffort ?? '' }) : '',
+            info()?.state === 'starting' ? t('Launch configuration is pending') : info()?.error ?? '',
+          ]}
+          testid="agent-effort"
+        />
+      </Show>
       <QuotaPart narrow={props.narrow} pick={(q) => (plan() ? q.oauth : undefined) ?? q.budget} />
       <span class="grow" />
       <Show when={tid() ? capability('tickets') : undefined}>

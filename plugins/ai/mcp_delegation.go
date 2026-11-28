@@ -26,18 +26,22 @@ const (
 var errMCPConversation = i18n.New("conversation is unavailable to this MCP credential")
 
 type delegationResult struct {
-	Chat      string `json:"chat"`
-	Turn      string `json:"turn"`
-	State     string `json:"state"`
-	TimedOut  bool   `json:"timed_out"`
-	Answer    string `json:"answer,omitempty"`
-	Error     string `json:"error,omitempty"`
-	Question  string `json:"question,omitempty"`
-	Server    string `json:"server,omitempty"`
-	Model     string `json:"model,omitempty"`
-	URL       string `json:"url,omitempty"`
-	LocalURL  string `json:"local_url,omitempty"`
-	Truncated bool   `json:"truncated,omitempty"`
+	Chat            string `json:"chat"`
+	Turn            string `json:"turn"`
+	State           string `json:"state"`
+	TimedOut        bool   `json:"timed_out"`
+	Answer          string `json:"answer,omitempty"`
+	Error           string `json:"error,omitempty"`
+	Question        string `json:"question,omitempty"`
+	Server          string `json:"server,omitempty"`
+	Model           string `json:"model,omitempty"`
+	RequestedEffort string `json:"requested_effort,omitempty"`
+	EffortPolicy    string `json:"effort_policy,omitempty"`
+	StepEffort      string `json:"step_effort,omitempty"`
+	RequestEffort   string `json:"request_effort,omitempty"`
+	URL             string `json:"url,omitempty"`
+	LocalURL        string `json:"local_url,omitempty"`
+	Truncated       bool   `json:"truncated,omitempty"`
 }
 
 type delegationUpdate struct {
@@ -55,11 +59,10 @@ func (r *assistantRun) publishDelegation(err error) {
 	}
 }
 
-func delegationText(sc plugins.MCPScope, c *engine.Chat, state string) string {
-	d := c.Delegation
+func delegationReceipt(sc plugins.MCPScope, c *engine.Chat) delegationResult {
 	public, local := conversationURLs(sc, c.ID)
-	return delegationJSON(delegationResult{Chat: c.ID, Turn: d.Turn, State: state,
-		Server: c.Server, Model: c.Model, URL: public, LocalURL: local})
+	return delegationResult{Chat: c.ID, State: "running", Server: c.Server, Model: c.Model,
+		RequestedEffort: c.RequestedEffort, EffortPolicy: effortPolicy(c, opt(c)), URL: public, LocalURL: local}
 }
 
 func delegationJSON(result delegationResult) string {
@@ -116,16 +119,22 @@ func (s *A) delegationModelConfigured(server, model string) bool {
 	return false
 }
 
-func (s *A) startMCPDelegation(sc plugins.MCPScope, c *engine.Chat, from int) error {
+func (s *A) startMCPDelegation(sc plugins.MCPScope, c *engine.Chat, from int) (string, error) {
 	if !s.mcpChatAllowed(sc, c) {
-		return errMCPConversation
+		return "", errMCPConversation
 	}
 	if c.Delegation.Turn != "" && delegationWaiting(c.Delegation.State) {
 		// Only the retained transcript can survive a pod restart.
 		c.Running, c.Approval, c.Queue = nil, nil, nil
 		closeToolCalls(c, "Interrupted: the pod stopped before this tool ended.")
 	}
-	return s.startRunGranted(chatLocOf(sc.Root), sc.Root.ID, c.MCPProject, sc.Lang, c, from, sc.RefreshDelegationGrant)
+	receipt := delegationReceipt(sc, c)
+	turn, err := s.startRunGranted(chatLocOf(sc.Root), sc.Root.ID, c.MCPProject, sc.Lang, c, from, sc.RefreshDelegationGrant)
+	if err != nil {
+		return "", err
+	}
+	receipt.Turn = turn
+	return delegationJSON(receipt), nil
 }
 
 func (s *A) loadMCPChat(sc plugins.MCPScope, id string) (*engine.Chat, error) {
@@ -191,7 +200,9 @@ func (s *A) delegationMCPTools() []plugins.MCPTool {
 
 func delegationSnapshot(c *engine.Chat) delegationResult {
 	d := c.Delegation
-	res := delegationResult{Chat: c.ID, Turn: d.Turn, State: d.State}
+	res := delegationResult{Chat: c.ID, Turn: d.Turn, State: d.State, Server: c.Server, Model: c.Model,
+		RequestedEffort: c.RequestedEffort, EffortPolicy: effortPolicy(c, opt(c))}
+	res.StepEffort, res.RequestEffort = recentEffort(c, d.From)
 	switch d.State {
 	case "waiting_user":
 		res.Question = pendingQuestions(c, "The user can answer in the Questions tool of the IDE.")

@@ -140,34 +140,40 @@ func (s *A) saveChat(loc llm.ChatLocation, c *engine.Chat) error {
 // update is what the windows receive about a conversation: its state, its fields, and its
 // messages from an index (all of them with from 0, none with from -1).
 type assistantUpdate struct {
-	ID        string                 `json:"id"`
-	State     string                 `json:"state"`
-	Ahead     int                    `json:"ahead,omitempty"`
-	Stream    string                 `json:"stream,omitempty"`
-	Title     string                 `json:"title"`
-	Mode      string                 `json:"mode,omitempty"`
-	Ticket    *engine.TicketLink     `json:"ticket,omitempty"`
-	Queue     []engine.QueuedMessage `json:"queue"`
-	Approval  *engine.Approval       `json:"approval,omitempty"`
-	ResetAt   int                    `json:"resetAt,omitempty"`
-	Nested    []engine.NestedFile    `json:"nested,omitempty"`
-	Server    string                 `json:"server"`
-	Model     string                 `json:"model"`
-	Parent    string                 `json:"parent,omitempty"`
-	Agent     *engine.SubAgent       `json:"agent,omitempty"`
-	Children  []string               `json:"children,omitempty"`
-	Dismissed bool                   `json:"dismissed,omitempty"`
-	GenMs     int64                  `json:"genMs,omitempty"`
-	Cost      float64                `json:"cost,omitempty"`
-	Tainted   []string               `json:"tainted,omitempty"`
-	From      int                    `json:"from"`
-	Count     int                    `json:"count"`
-	Messages  []*engine.Message      `json:"messages,omitempty"`
+	ID              string                 `json:"id"`
+	State           string                 `json:"state"`
+	Ahead           int                    `json:"ahead,omitempty"`
+	Stream          string                 `json:"stream,omitempty"`
+	RequestedEffort string                 `json:"requestedEffort,omitempty"`
+	EffortPolicy    string                 `json:"effortPolicy,omitempty"`
+	Title           string                 `json:"title"`
+	Mode            string                 `json:"mode,omitempty"`
+	Ticket          *engine.TicketLink     `json:"ticket,omitempty"`
+	Queue           []engine.QueuedMessage `json:"queue"`
+	Approval        *engine.Approval       `json:"approval,omitempty"`
+	ResetAt         int                    `json:"resetAt,omitempty"`
+	Nested          []engine.NestedFile    `json:"nested,omitempty"`
+	Server          string                 `json:"server"`
+	Model           string                 `json:"model"`
+	Parent          string                 `json:"parent,omitempty"`
+	Agent           *engine.SubAgent       `json:"agent,omitempty"`
+	Children        []string               `json:"children,omitempty"`
+	Dismissed       bool                   `json:"dismissed,omitempty"`
+	GenMs           int64                  `json:"genMs,omitempty"`
+	Cost            float64                `json:"cost,omitempty"`
+	Tainted         []string               `json:"tainted,omitempty"`
+	From            int                    `json:"from"`
+	Count           int                    `json:"count"`
+	Messages        []*engine.Message      `json:"messages,omitempty"`
 }
 
 func updateOf(c *engine.Chat, state string, ahead, from int) assistantUpdate {
 	u := assistantUpdate{ID: c.ID, State: state, Ahead: ahead, Title: c.Title, Mode: c.Mode, Ticket: c.Ticket, Queue: c.Queue, Approval: c.Approval,
 		ResetAt: c.ResetAt, Nested: c.Nested, Server: c.Server, Model: c.Model, Parent: c.Parent, Agent: c.Agent, Children: c.Children, Dismissed: c.Dismissed, GenMs: c.GenMs, Cost: c.Cost, Tainted: c.Tainted, From: from, Count: len(c.Messages)}
+	if c.MCPProject != "" || c.RequestedEffort != "" {
+		u.RequestedEffort = c.RequestedEffort
+		u.EffortPolicy = effortPolicy(c, opt(c))
+	}
 	if u.Queue == nil {
 		u.Queue = []engine.QueuedMessage{}
 	}

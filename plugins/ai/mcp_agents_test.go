@@ -173,7 +173,7 @@ func TestAgentStartTicket(t *testing.T) {
 	s, main, child, wt := testAgents(t, dir, ticket1(dir), 1)
 	sc := agentScope(t, s, main, child, true)
 
-	text, err := callMCP(t, s, "agent_start", sc, map[string]any{"cwd": wt, "id": 1, "provider": "claude", "model": "sonnet"})
+	text, err := callMCP(t, s, "agent_start", sc, map[string]any{"cwd": wt, "id": 1, "provider": "claude", "model": "sonnet", "effort": "medium"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -181,7 +181,7 @@ func TestAgentStartTicket(t *testing.T) {
 	if !strings.Contains(text, "Session "+id+" of ticket #1 in "+wt) {
 		t.Fatal(text)
 	}
-	if !strings.Contains(text, "Model sonnet, applied before the first prompt") || !strings.Contains(text, "Its first prompt is the ticket briefing") {
+	if !strings.Contains(text, "Requested model: sonnet. Requested effort: medium. Launch configuration is pending.") || strings.Contains(text, "Effective effort") || !strings.Contains(text, "Its first prompt is the ticket briefing") {
 		t.Fatal(text)
 	}
 
@@ -192,7 +192,7 @@ func TestAgentStartTicket(t *testing.T) {
 	}
 	waitFor(t, "session ready", func() bool { return sess.Info().State == acp.Ready })
 	info := sess.Info()
-	if info.Ticket != 1 || info.Model() != "sonnet" || info.Title != "#1 Data export" || info.Cwd != wt {
+	if info.Ticket != 1 || info.Model() != "sonnet" || info.Effort() != "medium" || info.Title != "#1 Data export" || info.Cwd != wt {
 		t.Fatalf("%+v", info)
 	}
 	// The agent confirms the model before the first prompt is sent.
@@ -204,10 +204,10 @@ func TestAgentStartTicket(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(text, "Session "+id+" (Claude Code, ready), model sonnet, ticket #1") {
+	if !strings.Contains(text, "Session "+id+" (Claude Code, ready), model sonnet, requested model sonnet, requested effort medium, effective effort medium, ticket #1") {
 		t.Fatal(text)
 	}
-	if !strings.Contains(text, "Briefing received (ticket #1). MCP none: no MCP server") {
+	if !strings.Contains(text, "Briefing received (ticket #1). MCP none: no MCP server. Prompt configuration: sonnet/medium") {
 		t.Fatal(text)
 	}
 
@@ -215,7 +215,7 @@ func TestAgentStartTicket(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(text, "id "+id) || !strings.Contains(text, "model sonnet") || !strings.Contains(text, "ticket #1") || !strings.Contains(text, "1 turns") {
+	if !strings.Contains(text, "id "+id) || !strings.Contains(text, "model sonnet") || !strings.Contains(text, "requested effort medium | effective effort medium") || !strings.Contains(text, "ticket #1") || !strings.Contains(text, "1 turns") {
 		t.Fatal(text)
 	}
 
@@ -223,8 +223,26 @@ func TestAgentStartTicket(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(text, "- claude (Claude Code): installed, models: sonnet") {
+	if !strings.Contains(text, "- claude (Claude Code): installed, models: sonnet") || !strings.Contains(text, "sonnet effort: low | medium (ACP thought_level, config id effort)") {
 		t.Fatal(text)
+	}
+
+	reuse, err := callMCP(t, s, "agent_start", sc, map[string]any{"cwd": wt, "id": 1, "provider": "claude", "model": "sonnet", "effort": "medium"})
+	if err != nil || sessionID(reuse) != id || !strings.Contains(reuse, "Effective effort: medium") {
+		t.Fatalf("reuse: %s (%v)", reuse, err)
+	}
+	waitFor(t, "reused session ready", func() bool { return sess.Info().State == acp.Ready })
+	omitted, err := callMCP(t, s, "agent_start", sc, map[string]any{"cwd": wt, "id": 1, "provider": "claude", "model": "sonnet"})
+	if err != nil || sessionID(omitted) == id {
+		t.Fatalf("omitted effort reused an explicit launch: %s (%v)", omitted, err)
+	}
+	def, err := m.Get(sessionID(omitted))
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "default session ready", func() bool { return def.Info().State == acp.Ready })
+	if def.Info().Effort() != "low" || sess.Info().Effort() != "medium" {
+		t.Fatalf("default or previous effort changed: %+v, %+v", def.Info(), sess.Info())
 	}
 }
 
