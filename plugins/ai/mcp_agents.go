@@ -54,12 +54,13 @@ func (s *A) agentMCPTools() []plugins.MCPTool {
 		},
 		{
 			Name:        "agent_read",
-			Description: "Reads the thread of an agent session of the project of cwd: its state and statistics, then its prompts, answers and the permissions it asked. Bounded by last and offset; the reply names the window read and the offset that continues to the older part.",
+			Description: "Reads the thread of an agent session of the project of cwd: its state and statistics, then its prompts, answers and the permissions it asked. Follow byte_offset to finish a large window, then offset to read the older part.",
 			Props: map[string]any{
-				"session": session,
-				"last":    map[string]any{"type": "integer", "description": "Only the last entries, this many (default 30)"},
-				"offset":  map[string]any{"type": "integer", "description": "Newest entries to skip before them, default 0"},
-				"tools":   map[string]any{"type": "boolean", "description": "Also the tool calls, the plan and the notices"},
+				"session":     session,
+				"last":        map[string]any{"type": "integer", "description": "Only the last entries, this many (default 30)"},
+				"offset":      map[string]any{"type": "integer", "description": "Newest entries to skip before them, default 0"},
+				"byte_offset": transcriptByteOffset,
+				"tools":       map[string]any{"type": "boolean", "description": "Also the tool calls, the plan and the notices"},
 			},
 			Required: []string{"session"},
 			Run:      s.mcpAgentRead,
@@ -248,10 +249,11 @@ func (s *A) mcpAgentList(_ context.Context, sc plugins.MCPScope, raw json.RawMes
 
 func (s *A) mcpAgentRead(_ context.Context, sc plugins.MCPScope, raw json.RawMessage) (string, error) {
 	a, err := bind[struct {
-		Session string
-		Last    int
-		Offset  int
-		Tools   bool
+		Session    string
+		Last       int
+		Offset     int
+		ByteOffset int `json:"byte_offset"`
+		Tools      bool
 	}](raw)
 	if err != nil {
 		return "", err
@@ -269,7 +271,7 @@ func (s *A) mcpAgentRead(_ context.Context, sc plugins.MCPScope, raw json.RawMes
 	if last <= 0 {
 		last = 30
 	}
-	return sessionHead(info) + acpThreadText(info, entries, last, a.Offset, a.Tools, 1000), nil
+	return transcriptPage(sessionHead(info)+acpThreadText(info, entries, last, a.Offset, a.Tools, 0), a.ByteOffset)
 }
 
 func (s *A) mcpAgentSend(_ context.Context, sc plugins.MCPScope, raw json.RawMessage) (string, error) {

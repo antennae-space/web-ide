@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -34,6 +35,9 @@ func TestMCPSupervisorTicketConversations(t *testing.T) {
 	data, dir, otherDir := t.TempDir(), t.TempDir(), t.TempDir()
 	var mu sync.Mutex
 	var asked []map[string]any
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	finish := func() { releaseOnce.Do(func() { close(release) }) }
 	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/v1/models":
@@ -45,7 +49,15 @@ func TestMCPSupervisorTicketConversations(t *testing.T) {
 			dropNotes(req)
 			mu.Lock()
 			asked = append(asked, req)
+			hold := strings.Contains(fmt.Sprint(req["messages"]), "Steer after restart")
 			mu.Unlock()
+			if hold {
+				select {
+				case <-release:
+				case <-r.Context().Done():
+					return
+				}
+			}
 			w.Header().Set("Content-Type", "text/event-stream")
 			for _, chunk := range text("Steered answer") {
 				fmt.Fprintf(w, "data: %s\n\n", chunk)
@@ -56,6 +68,7 @@ func TestMCPSupervisorTicketConversations(t *testing.T) {
 		}
 	}))
 	t.Cleanup(model.Close)
+	t.Cleanup(finish)
 	// offeredTools is the tool set of the last model request.
 	offeredTools := func() []string {
 		t.Helper()
@@ -96,6 +109,32 @@ func TestMCPSupervisorTicketConversations(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// Exercise the AI plugin against the Kanban's current chat list, separately
+	// from the transcript metadata saved below.
+	links := map[int64]map[string]string{
+		42: {"dev42": "dev", "bydev": "correction", "plan42": "briefing", "subagent": "dev"},
+		43: {"dev43": "dev", "wrongticket": "dev"},
+	}
+	installKanban := func(s *Server) {
+		s.handle("kanban.get", func(_ context.Context, c *Client, raw json.RawMessage) (any, error) {
+			var a struct{ ID int64 }
+			if err := json.Unmarshal(raw, &a); err != nil {
+				return nil, err
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if c.project != rootID || links[a.ID] == nil {
+				return nil, fmt.Errorf("ticket not found")
+			}
+			var chats []map[string]string
+			for chat, role := range links[a.ID] {
+				chats = append(chats, map[string]string{"chatId": chat, "role": role})
+			}
+			return map[string]any{"id": a.ID, "chatList": chats}, nil
+		})
+	}
+	installKanban(s)
+
 	loc, _, _ := aiOf(s).ChatLoc(rootID)
 	link := func(id int64, role, project string) *engine.TicketLink {
 		return &engine.TicketLink{ID: id, Role: role, Project: project}
@@ -122,7 +161,12 @@ func TestMCPSupervisorTicketConversations(t *testing.T) {
 	save(&engine.Chat{ID: "plain1", Title: "Plain", Server: "fixture", Model: "m", Mode: engine.Build})
 	save(&engine.Chat{ID: "bydev", Title: "Developer development", Server: "fixture", Model: "m",
 		Mode: engine.Build, MCPOwner: "managed:" + child42.ID, MCPProject: child42.ID,
-		MCPDevelopment: true, Ticket: link(42, "dev", child42.ID)})
+		MCPDevelopment: true, Ticket: link(42, "correction", child42.ID)})
+	for id, ticket := range map[string]int64{"unlinked": 42, "wrongticket": 42, "missingticket": 44} {
+		save(&engine.Chat{ID: id, Title: id, Server: "fixture", Model: "m",
+			Mode: engine.Build, Ticket: link(ticket, "dev", child42.ID)})
+	}
+
 	save(&engine.Chat{ID: "subagent", Title: "Sub-agent", Server: "fixture", Model: "m",
 		Mode: engine.Build, Parent: "dev42", Agent: &engine.SubAgent{Task: "check", Status: engine.AgentRunning},
 		Ticket: link(42, "dev", child42.ID)})
@@ -182,7 +226,7 @@ func TestMCPSupervisorTicketConversations(t *testing.T) {
 	// worktrees and in the main project.
 	got := list(family, wt42)
 	wants(got, "dev42", "dev43", "plan42", "deleg", "bydev", "ticket #42")
-	absent(got, "plain1", "subagent")
+	absent(got, "plain1", "subagent", "unlinked", "wrongticket", "missingticket")
 
 	// F2. A bounded read shows a window and gives the offset of the older part.
 	first := read(family, wt42, "dev42", 4, 0)
@@ -197,8 +241,10 @@ func TestMCPSupervisorTicketConversations(t *testing.T) {
 	absent(third, "Answer 5")
 
 	// F3. Out of scope: a chat with no ticket, and a sub-agent of a conversation.
-	for _, chat := range []string{"plain1", "subagent"} {
-		denied(family, "assistant_read", map[string]any{"cwd": wt42, "chat": chat}, "conversation is unavailable")
+	for _, chat := range []string{"plain1", "subagent", "unlinked", "wrongticket", "missingticket"} {
+		for _, tool := range []string{"assistant_read", "assistant_send"} {
+			denied(family, tool, map[string]any{"cwd": wt42, "chat": chat, "message": "should be refused"}, "conversation is unavailable")
+		}
 	}
 	wants(read(family, wt42, "bydev", 2, 0), "Developer development")
 
@@ -259,16 +305,29 @@ func TestMCPSupervisorTicketConversations(t *testing.T) {
 	}
 
 	// F8. The same access after a pod restart: the grant and the ticket link come from the
-	// saved conversation, not from the run.
+	// persisted project and the current Kanban link.
 	stopPod(s, ts)
 	s2, ts2 := podAt(t, data, sock)
+	installKanban(s2)
 	family2, foreign2 := client(familyToken, ts2.URL), client(foreignToken, ts2.URL)
 	got = list(family2, wt42)
 	wants(got, "dev42", "plan42", "bydev")
-	absent(got, "plain1", "subagent")
+	absent(got, "plain1", "subagent", "unlinked", "wrongticket", "missingticket")
 	wants(read(family2, wt42, "dev42", 4, 0), "Supervisor steer", "Steered answer")
 	sent = family2.ok("assistant_send", map[string]any{"cwd": wt42, "chat": "dev42", "message": "Steer after restart"})
 	wants(sent, "Message sent")
-	waitFor(t, "the turn after the restart ends", func() bool { return !aiOf(s2).Running("dev42") })
 	denied(foreign2, "assistant_list", map[string]any{"cwd": wt42}, "not granted")
+	// Removing a link takes effect even though the chat still carries its Ticket metadata.
+	mu.Lock()
+	delete(links[42], "dev42")
+	mu.Unlock()
+	absent(list(family2, wt42), "dev42")
+	for _, tool := range []string{"assistant_read", "assistant_send"} {
+		denied(family2, tool, map[string]any{"cwd": wt42, "chat": "dev42", "message": "should be refused"}, "conversation is unavailable")
+	}
+
+	finish()
+	waitFor(t, "the turn after the restart ends", func() bool { return !aiOf(s2).Running("dev42") })
+	denied(family2, "assistant_send", map[string]any{"cwd": wt42, "chat": "dev42", "message": "stale idle link"}, "conversation is unavailable")
+
 }

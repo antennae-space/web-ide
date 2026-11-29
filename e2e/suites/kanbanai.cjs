@@ -64,7 +64,8 @@ const fake = http.createServer(async (req, res) => {
       sse(res, { tool_calls: calls([['format', 'ask_user', { questions: [{ question: 'Which format for this ticket?', options: [{ label: 'CSV' }, { label: 'JSON' }] }] }]]) })
       return end(res, 'tool_calls')
     }
-    sse(res, { content: 'Development answer: ' + text(last) })
+    const report = text(last).startsWith('Supervisor steer') ? '\n\n' + 'été '.repeat(2200) + 'end of report' : ''
+    sse(res, { content: 'Development answer: ' + text(last) + report })
     return end(res)
   }
   if (firstUser === 'Supervisor conversation') {
@@ -838,6 +839,12 @@ run(async ({ page, browser }) => {
       await kp.waitForSelector('.ai-msg.user:has-text("Supervisor steer")', { timeout: 10000 })
       await kp.waitForSelector('.ai-msg.assistant:not(.live) .md:has-text("Development answer: Supervisor steer")', { timeout: 15000 })
       await kp.waitForSelector('[data-testid=send]')
+      const reportChunk = await ok('assistant_read', { cwd, chat, last: 1 }, observer)
+      const continuation = reportChunk.match(/\n\(report cut at 8 KiB · continue this window with byte_offset=(\d+)\)$/)
+      if (!continuation) throw new Error('The oversized answer did not supply a byte offset')
+      const tail = await ok('assistant_read', { cwd, chat, last: 1, byte_offset: Number(continuation[1]) }, observer)
+      const report = reportChunk.slice(0, continuation.index) + tail
+      assert(report.includes('été '.repeat(2200) + 'end of report'), 'the Supervisor reconstructs the full oversized answer')
       const noGrant = await mcp('assistant_read', { cwd, chat }, sup)
       assert(noGrant.result.isError && mcpText(noGrant).includes('unavailable to this MCP profile'),
         'a Supervisor without an Assistant grant cannot read it: ' + mcpText(noGrant))

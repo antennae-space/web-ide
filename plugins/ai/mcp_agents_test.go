@@ -4,12 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"antennae.space/ide/plugins/ai/acp"
 	"antennae.space/ide/pod/caps"
@@ -467,23 +469,49 @@ func TestAgentBoundedRead(t *testing.T) {
 	}
 	waitFor(t, "session ready", func() bool { return sess.Info().State == acp.Ready })
 
-	tag := "zzzlongtagzzz"
+	tag := "zzzlongtagzzz" + strings.Repeat("é", 100)
 	if _, err := callMCP(t, s, "agent_send", sc, map[string]any{"cwd": wt, "session": id, "message": "long " + tag}); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, "long turn ended", func() bool { return sess.Info().State == acp.Ready })
 
-	// Only the last entry: the earlier ones are named, not sent.
-	text, err = callMCP(t, s, "agent_read", sc, map[string]any{"cwd": wt, "session": id, "last": 1})
-	if err != nil {
-		t.Fatal(err)
+	// Read every byte of the last entry and retain the offset for the older entries.
+	args := map[string]any{"cwd": wt, "session": id, "last": 1}
+	const continuation = "\n(report cut at 8 KiB · continue this window with byte_offset="
+	var report strings.Builder
+	for page := 0; ; page++ {
+		text, err = callMCP(t, s, "agent_read", sc, args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		chunk, next, more := strings.Cut(text, continuation)
+		if len(chunk) > 8192 || !utf8.ValidString(chunk) {
+			t.Fatalf("invalid transcript chunk: %d bytes", len(chunk))
+		}
+		report.WriteString(chunk)
+		if !more {
+			if page == 0 {
+				t.Fatal("expected a continuation")
+			}
+			break
+		}
+		if next != fmt.Sprintf("%d)", report.Len()) || chunk == "" || page >= 3 {
+			t.Fatalf("invalid byte continuation: %q", next)
+		}
+		args["byte_offset"] = report.Len()
 	}
-	if !strings.Contains(text, "earlier entries left out") || !strings.Contains(text, tag+" done.") {
-		t.Fatal(text)
+	var answer strings.Builder
+	for i := 0; i < 60; i++ {
+		fmt.Fprintf(&answer, "%s line %d\n\n", tag, i)
 	}
-	// The long answer is cut.
-	if !strings.Contains(text, "characters cut") {
-		t.Fatal(text)
+	answer.WriteString(tag + " done.")
+	if got := report.String(); !strings.Contains(got, answer.String()+"\n") ||
+		!strings.Contains(got, "read the older part with offset=1") {
+		t.Fatal("the reconstructed window lost text or its older-entry offset")
+	}
+	older, err := callMCP(t, s, "agent_read", sc, map[string]any{"cwd": wt, "session": id, "last": 1, "offset": 1, "tools": true})
+	if err != nil || !strings.Contains(older, "Run "+tag) || strings.Contains(older, tag+" done.") {
+		t.Fatalf("older entry: %q, %v", older, err)
 	}
 	// A plain turn: its plan and its tool call show only with tools.
 	if _, err := callMCP(t, s, "agent_send", sc, map[string]any{"cwd": wt, "session": id, "message": "plain check"}); err != nil {
@@ -492,21 +520,21 @@ func TestAgentBoundedRead(t *testing.T) {
 	waitFor(t, "plain turn ended", func() bool { return sess.Info().State == acp.Ready })
 
 	// Without the tool calls, the plan and the tool line are absent.
-	text, err = callMCP(t, s, "agent_read", sc, map[string]any{"cwd": wt, "session": id, "tools": false})
+	text, err = callMCP(t, s, "agent_read", sc, map[string]any{"cwd": wt, "session": id, "last": 4, "tools": false})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(text, "Run "+tag) || strings.Contains(text, "Say hello") || strings.Contains(text, "Edit hello.txt") {
 		t.Fatal(text)
 	}
-	if !strings.Contains(text, tag+" done.") || !strings.Contains(text, "Hello from the **fake agent**.") {
+	if !strings.Contains(text, "Hello from the **fake agent**.") {
 		t.Fatal(text)
 	}
-	text, err = callMCP(t, s, "agent_read", sc, map[string]any{"cwd": wt, "session": id, "tools": true})
+	text, err = callMCP(t, s, "agent_read", sc, map[string]any{"cwd": wt, "session": id, "last": 4, "tools": true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(text, "Run "+tag) || !strings.Contains(text, "Say hello") || !strings.Contains(text, "Edit hello.txt") {
+	if !strings.Contains(text, "Say hello") || !strings.Contains(text, "Edit hello.txt") {
 		t.Fatal(text)
 	}
 }
