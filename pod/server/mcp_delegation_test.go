@@ -349,6 +349,11 @@ checkedTools:
 	if inspectRequests != 2 {
 		t.Fatalf("expected two analysis model requests, got %d", inspectRequests)
 	}
+	// The long answer of the delegation is cut, and the cut says how to read the rest.
+	if got := owner.ok("assistant_read", map[string]any{"cwd": dir, "chat": inspect.Chat}); !strings.Contains(got,
+		"report cut at 8 KiB · read the whole transcript with last and offset") {
+		t.Fatalf("delegation report not marked as cut: %d bytes", len(got))
+	}
 	question := start("question")
 	if got := invoke(owner, "assistant_wait", argsFor(question, 3000)); got.State != "waiting_user" || !strings.Contains(got.Question, "Which color?") {
 		t.Fatal(got)

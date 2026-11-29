@@ -4,6 +4,14 @@ All notable changes of Web IDE. The release workflow publishes the section of a 
 
 ## [Unreleased]
 
+### Fixed
+
+- **A Supervisor reads and steers the Assistant conversations of a ticket** (AI plugin). With an Assistant grant, `assistant_list`, `assistant_read` and `assistant_send` accept the conversations linked to a ticket of the granted project or worktree, whoever started them: a development opened in the IDE, a `kanban_develop` conversation of a Developer, and a transcript loaded after a pod restart. The grant also keeps its scope: a chat with no ticket, a sub-agent, a chat of a project outside the grant and a delegation the caller does not own stay refused, and the Supervisor gains no shell tool. The conversation steered keeps the tool set of the user's settings.
+
+### Added
+
+- **Bounded continuation of long reports** (AI plugin): `assistant_read` and `agent_read` take `offset` beside `last` (the newest entries skipped before the window kept). The reply names the window shown and the `offset` that reads the older part, so a long transcript is read window by window. A delegation report cut at 8 KiB says so and points to the same continuation.
+
 ## [1.30.1] - 2026-11-23
 
 ### Added

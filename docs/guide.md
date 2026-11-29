@@ -96,6 +96,10 @@ A Supervisor can start read-only analysis with `assistant_start`. Use the same s
 
 With an Assistant grant, a Supervisor can inspect ACP delegations with `assistant_list` and `assistant_read`. Use a `cwd` in the granted project or worktree. Both tools show the parent ACP session ID and the saved turn ID and state when available. The delegation is read-only for the Supervisor.
 
+With the same grant, a Supervisor reads and steers the conversations a ticket links, in its granted project or worktree: `assistant_list` lists them with their ticket, `assistant_read` reads the transcript, `assistant_send` guides them. The conversation keeps its own tool set, and its shell commands still need your approval in the IDE. The access works for a conversation started in the IDE, by a Developer over MCP, and after a pod restart.
+
+`assistant_read` and `agent_read` bound what they return with `last` (the number of entries kept) and `offset` (the newest entries skipped before them). The reply names the window shown and the `offset` that reads the older part. A long report is read window by window; a report cut at 8 KiB says so and points to the same continuation.
+
 ### Delegate to the Assistant from an ACP session
 
 In **Assistant settings > Sub-agents**, choose a default server and a low-cost chat model. If both fields are unset, the pod uses the last Assistant model selection when that model is listed on a server marked *Available to sub-agents*.

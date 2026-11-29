@@ -192,12 +192,16 @@ The pod authenticates each `POST /mcp` request with a separate MCP bearer. The g
 | Start a ticket-linked Assistant development in a prepared worktree | — | With an Assistant grant |
 | Use the Assistant | With a grant, own read-only delegations | With a grant, scoped conversations and user questions |
 | Inspect an ACP Assistant delegation | With an Assistant grant for its project or worktree | Only the owning ACP session |
+| Read a ticket-linked Assistant conversation | With an Assistant grant for its project or worktree | With an Assistant grant, in its grant |
+| Steer a ticket-linked Assistant conversation | With an Assistant grant for its project or worktree | With an Assistant grant |
 | Wait for or stop an Assistant delegation | Only the owning Supervisor credential | Only the owning ACP session |
 | Invoke other external plugin tools | — | With an explicit plugin and tool grant |
 
 The user or a Developer prepares the worktree before a Supervisor uses it. The external Kanban's current start operation combines worktree creation with setup. The pod refuses this operation for Supervisor before calling the plugin. It also checks the action of multipurpose Kanban tools before dispatch.
 
 The pod resolves `cwd` once and uses the resulting project and worktree for dispatch. A worktree credential can act on tickets in its lineage. Main project operations such as creating tickets or listing all milestones require a main project grant. Starting an ACP development requires a main project grant. Starting an Assistant development requires access to the ticket worktree. Console IDs belong to their runtime. Conversation IDs are resolved in the granted project, and linked conversation tools also verify the ticket.
+
+The pod authorizes Assistant conversations in two separate ways. A delegated read-only chat belongs to the caller that started it, in the exact project selected by its `cwd`. An ordinary conversation is scoped by the project it works in: the worktree of its ticket for a development or a correction. A Supervisor with an Assistant grant reads and steers the conversations a ticket links in its granted project, whoever started them, including a conversation loaded from the store after a pod restart. A sub-agent conversation, a conversation with no ticket, and a conversation of a project outside the grant stay out of its scope. The grant never gives a Supervisor a shell tool.
 
 Each managed Developer bearer belongs to one ACP session and its exact registered project or worktree. The pod stores the bearer under `mcp-sessions/<project>/<session>` in its data folder and reuses it on a normal ACP reload. Closing the session removes the bearer. Removing that credential file revokes the bearer. Set `disableManagedMcp` in the pod configuration and restart to turn off managed credentials.
 
@@ -215,7 +219,9 @@ The Assistant takes tool definitions and conversation controls from its normal m
 
 `assistant_stop` cancels the turn, clears queued follow-ups and keeps the saved transcript. Wait for `cancelled` before starting more work. The linked ticket routes also check the ACP parent, the credential, the exact project and the ticket. Manual Developer clients retain scoped conversation access.
 
-With an Assistant grant, a Supervisor can use `assistant_list` and `assistant_read` to inspect ACP delegations in granted projects and worktrees. The pod checks the delegation's saved project against the grant. Both tools show the saved ACP parent session ID, turn ID and state when available. Each Supervisor delegation belongs to its credential and exact project or worktree. The owning caller controls its delegation through MCP. Supervisors can read their earlier text conversations and start a new delegation for follow-up work. See [the smoke test](../guide.md#delegate-to-the-assistant-from-an-acp-session).
+With an Assistant grant, a Supervisor can use `assistant_list` and `assistant_read` to inspect ACP delegations in granted projects and worktrees. The pod checks the delegation's saved project against the grant. Both tools show the saved ACP parent session ID, turn ID and state when available. Each Supervisor delegation belongs to its credential and exact project or worktree. The owning caller controls its delegation through MCP. Supervisors can read their earlier text conversations and start a new delegation for follow-up work. The same grant reads the conversations a ticket links, in the granted project or worktree: `assistant_list` lists them with their ticket, `assistant_read` reads their transcript, and `assistant_send` steers them. See [the smoke test](../guide.md#delegate-to-the-assistant-from-an-acp-session).
+
+`assistant_read` and `agent_read` bound the window they read with `last` and `offset`. `last` is the number of entries kept, `offset` the number of newest entries skipped before them. The reply names the window shown and the `offset` that reads the older part, so a long transcript is taken in order window by window. A report cut at 8 KiB says so and points to the same continuation.
 
 ## Supervisor tools on the agent sessions
 
@@ -224,7 +230,7 @@ The six tools of the Supervisor profile (`plugins/ai/mcp_agents.go`, in the AI p
 - `agent_providers` lists the catalog (`acp/catalog.go`): each agent, installed or not, and the models a session of this project told. `agent_start` takes a ticket, a provider id, an optional model and a message: ids only, no command line, no executable. It answers the session id at once, while ACP initializes.
 - The worktree is prepared by the user or a Developer: the ticket's own, else its lineage root's (`kanban.worktreeTicket`). Its project must be registered, `cwd` must be that folder, the grant must include the main project and its worktrees, and the ticket must be the step to develop of its lineage. The model is applied and confirmed before the first prompt; a session that fails ends with its error and a retry opens a new session.
 - The Kanban UI, `agent_start` and `kanban_develop` share a development reservation for the worktree. ACP holds it while the first prompt is scheduled and while a turn runs. The Assistant holds it while a development conversation runs. The reservation is released when the turn ends or the start fails.
-- `agent_list` gives the session snapshots bounded by `limit` (state, provider, model, ticket, queued prompts, turns, work time, cost); `agent_read` a bounded thread (`last`, `tools`); `agent_send` sends a prompt, queued while a turn runs; `agent_stop` cancels the turn and drops the queue. The session and its thread stay visible.
+- `agent_list` gives the session snapshots bounded by `limit` (state, provider, model, ticket, queued prompts, turns, work time, cost); `agent_read` a bounded thread (`last`, `offset`, `tools`); `agent_send` sends a prompt, queued while a turn runs; `agent_stop` cancels the turn and drops the queue. The session and its thread stay visible.
 - The permission cards, the forms and the `ask_user` questions of the session go to the Questions tool of the IDE, as for a session opened in the UI. A call refused by the grant, the worktree or the lineage changes nothing in the sessions.
 
 ## Claude Code

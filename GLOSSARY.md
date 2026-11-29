@@ -393,7 +393,7 @@ A function an AI calls (read a file, run a command, an MCP tool of the IDE) and 
 _Avoid_: tool
 
 **Supervisor**
-An MCP identity that manages work in granted projects and reads their state. It can optionally use its own text conversations in the Assistant.
+An MCP identity that manages work in granted projects and reads their state. With an Assistant grant it uses its own text conversations, inspects the delegations of its grant, and reads or steers the conversations a ticket links in its granted project or worktree.
 
 **Developer**
 An MCP identity that uses development tools in granted projects or worktrees. The IDE gives each ACP session its own managed Developer credential for its registered project.

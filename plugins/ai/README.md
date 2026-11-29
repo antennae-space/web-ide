@@ -1,6 +1,6 @@
 # AI plugin
 
-The MCP tools `assistant_list`, `assistant_read`, `assistant_send` and `assistant_start` use the same conversations and turn loop as the Assistant tool. The MCP grant and `cwd` select the project. A Supervisor with an Assistant grant can run its own read-only analysis and inspect ACP delegations in granted projects and worktrees with `assistant_list` and `assistant_read`. Conversations started or steered by Developer through MCP can ask the user for input.
+The MCP tools `assistant_list`, `assistant_read`, `assistant_send` and `assistant_start` use the same conversations and turn loop as the Assistant tool. The MCP grant and `cwd` select the project. A Supervisor with an Assistant grant runs its own read-only analysis, inspects ACP delegations, and reads or steers the conversations a ticket links in its granted project and worktree (`mcp_assistant.go`: `mcpChatAllowedIn` keeps the two authorizations apart, `supervisorChatAllowed` for the ticket chats). Conversations started or steered by Developer through MCP can ask the user for input.
 
 A Developer with an Assistant grant can use `kanban_develop` to start a linked Build conversation in a prepared ticket worktree. The Assistant and ACP share the development reservation for the worktree. Manual Developers use the usual Assistant model by default.
 
