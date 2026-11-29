@@ -50,7 +50,7 @@ func TestMCPConversation(t *testing.T) {
 		{"role":"assistant","content":[{"type":"text","text":"Noted: CSV."}]},
 		{"role":"assistant","content":"","tool_calls":[{"id":"c2","function":{"name":"read_file","arguments":"{}"}}]},
 		{"role":"tool","tool_call_id":"c2","content":"secret file content"}]}`)
-	text := conversationText(raw, 0, false)
+	text := conversationText(raw, 0, 0, false, 300)
 	for _, want := range []string{"# Conversation: Export", "## User\nI need an export", "Format?", "## Answers of the user\nFormat?: CSV", "Noted: CSV."} {
 		if !strings.Contains(text, want) {
 			t.Errorf("missing %q in:\n%s", want, text)
@@ -67,14 +67,21 @@ func TestMCPConversation(t *testing.T) {
 		{"role":"assistant","content":"","tool_calls":[{"id":"b2","function":{"name":"bash","arguments":"{\"command\":\"make\"}"}}]},
 		{"role":"tool","tool_call_id":"b2","name":"bash","status":"ok","content":"Interrupted: the pod stopped before this tool ended."},
 		{"role":"assistant","content":"","error":"Interrupted: the pod stopped."}]}`)
-	text = conversationText(raw, 5, true)
-	for _, want := range []string{"(1 earlier messages left out)", "- call bash {\"command\":\"pkill -x web-ide-pod\"}", "→ ok: Interrupted: the pod stopped before", "## The answer failed\nInterrupted: the pod stopped."} {
+	text = conversationText(raw, 5, 0, true, 300)
+	for _, want := range []string{"(1 earlier messages left out)", "- call bash {\"command\":\"pkill -x web-ide-pod\"}", "→ ok: Interrupted: the pod stopped before", "## The answer failed\nInterrupted: the pod stopped.", "(showing messages 2-6 of 6 · read the older part with offset=5)"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("missing %q in:\n%s", want, text)
 		}
 	}
 	if strings.Contains(text, "## User\nDevelop") || strings.Contains(text, "Exit code 0") {
 		t.Errorf("earlier messages or plain results kept:\n%s", text)
+	}
+	// The continuation reads the older part of the same transcript.
+	text = conversationText(raw, 5, 5, true, 300)
+	for _, want := range []string{"(5 newest messages left out)", "## User\nDevelop", "(showing messages 1-1 of 6)"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("missing %q in the continuation:\n%s", want, text)
+		}
 	}
 }
 

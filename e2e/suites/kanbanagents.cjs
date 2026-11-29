@@ -90,6 +90,19 @@ run(async ({ page }) => {
   assert(listed.includes('ticket #1') && listed.includes('model opus') && listed.includes('Claude Code'), 'agent_list: ' + listed)
   const read = say(await mcp('agent_read', { cwd, session: sid }, sup))
   assert(read.includes('Briefing received') && read.includes('ticket #1'), 'agent_read: ' + read)
+  // The thread is read window by window: each reply gives the offset of the older part.
+  const windows = []
+  let off = 0
+  for (let step = 0; step < 12; step++) {
+    const w = say(await mcp('agent_read', { cwd, session: sid, last: 1, offset: off }, sup))
+    windows.push(w)
+    const next = w.match(/read the older part with offset=(\d+)/)
+    if (!next) break
+    off = Number(next[1])
+  }
+  const thread = windows.join('\n')
+  assert(windows.length > 1 && windows[0].includes('(showing entries ') && thread.includes('Develop ticket #1') &&
+    thread.includes('Briefing received'), 'agent_read walks the whole thread with last and offset: ' + windows.length + ' windows')
   const sent = say(await mcp('agent_send', { cwd, session: sid, message: 'zzz supervisor note' }, sup))
   assert(sent.includes('Message sent'), 'agent_send: ' + sent)
   await kp.waitForSelector('[data-testid=agent-user]:has-text("zzz supervisor note")', { timeout: 15000 })

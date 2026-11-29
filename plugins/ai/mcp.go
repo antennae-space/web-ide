@@ -81,7 +81,7 @@ func (s *A) mcpTools() []plugins.MCPTool {
 				}
 				linked := t.linked(a.Chat)
 				if info, entries, ok := s.ticketSession(sc.Root.ID, t.ID, t.Parent); !linked && ok && info.ID == a.Chat {
-					return sessionHead(info) + acpThreadText(info, entries, a.Last, a.Tools, 0), nil
+					return sessionHead(info) + acpThreadText(info, entries, a.Last, 0, a.Tools, 300), nil
 				}
 				if !linked {
 					return "", fmt.Errorf("conversation %s is not linked to ticket #%d", a.Chat, id)
@@ -93,14 +93,14 @@ func (s *A) mcpTools() []plugins.MCPTool {
 				if err != nil {
 					return "", err
 				}
-				text := conversationText(raw, a.Last, a.Tools)
+				text := conversationText(raw, a.Last, 0, a.Tools, 300)
 				var chat engine.Chat
 				_ = json.Unmarshal(raw, &chat)
 				if !s.mcpChatAllowed(sc, &chat) {
 					return "", errMCPConversation
 				}
 				if chat.Delegation != nil {
-					return delegationCut(text + pendingQuestions(&chat, "The user can answer in the Questions tool of the IDE.")), nil
+					return boundDelegation(text + pendingQuestions(&chat, "The user can answer in the Questions tool of the IDE.")), nil
 				}
 				if s.Running(a.Chat) {
 					return text + "\n\n(The assistant is answering now: read the conversation again later.)", nil
@@ -284,6 +284,14 @@ func (s *A) developChat(ctx context.Context, sc plugins.MCPScope, id int64, serv
 	return chat, nil
 }
 
+// keepMCPProject records the working project on a conversation the MCP caller started. A
+// conversation the user started keeps the project saved on it, and its own tool set.
+func keepMCPProject(sc plugins.MCPScope, c *engine.Chat, project string) {
+	if c.MCPOwner == sc.Identity {
+		c.MCPProject = project
+	}
+}
+
 // reply queues a message from an MCP client during a turn, or starts a new turn.
 func (s *A) reply(sc plugins.MCPScope, loc llm.ChatLocation, root, project, lang, id, text, author string) (string, error) {
 	if strings.TrimSpace(text) == "" {
@@ -294,7 +302,7 @@ func (s *A) reply(sc plugins.MCPScope, loc llm.ChatLocation, root, project, lang
 	}
 	if r := s.run(id); r != nil {
 		r.mu.Lock()
-		if r.root != root || !mcpChatAllowedIn(sc, r.chat, r.project) || sc.Supervisor && r.chat.Delegation == nil {
+		if r.root != root || !s.mcpChatAllowedIn(sc, r.chat, r.project) {
 			r.mu.Unlock()
 			return "", errMCPConversation
 		}
@@ -323,7 +331,7 @@ func (s *A) reply(sc plugins.MCPScope, loc llm.ChatLocation, root, project, lang
 				receipt.Turn, receipt.State = r.turn, r.chat.Delegation.State
 				return delegationJSON(receipt), nil
 			}
-			r.chat.MCPProject = r.project
+			keepMCPProject(sc, r.chat, r.project)
 			r.chat.Queue = append(r.chat.Queue, engine.QueuedMessage{ID: assistant.NewID(), Text: text, Author: author})
 			s.publish(r, -1)
 			r.mu.Unlock()
@@ -335,14 +343,18 @@ func (s *A) reply(sc plugins.MCPScope, loc llm.ChatLocation, root, project, lang
 	if err != nil {
 		return "", err
 	}
-	if chat.Parent != "" || chat.Agent != nil || sc.Supervisor && chat.Delegation == nil {
+	if chat.Parent != "" || chat.Agent != nil {
 		return "", errMCPConversation
 	}
 	if chat.Server == "" || chat.Model == "" {
 		return "", fmt.Errorf("this conversation has no model yet: the user must send its first message")
 	}
+	// Match the project used for the Supervisor grant check above.
+	if sc.Supervisor {
+		project = root
+	}
 	project = s.runProject(chat, root, project)
-	chat.MCPProject = project
+	keepMCPProject(sc, chat, project)
 	if author == assistant.AuthorMCP {
 		revive(chat)
 	}
@@ -438,11 +450,12 @@ func pendingQuestions(c *engine.Chat, instruction string) string {
 	return ""
 }
 
-// conversationText is a conversation of the assistant as Claude reads it: what the user
-// and the assistant wrote, and the questions of ask_user with their answers.
-// conversationText is what Claude Code reads of a conversation: the last messages only when
-// last > 0, and the tool calls, their errors and the failed answers with tools.
-func conversationText(raw json.RawMessage, last int, tools bool) string {
+// conversationText is what Claude Code reads of a conversation: what the user and the
+// assistant wrote, and the questions of ask_user with their answers. The window is the
+// messages before the newest offset, bounded by last. With tools, the tool calls, their
+// errors and the failed answers come in. The reply names the window left out and the offset
+// that reads the older part.
+func conversationText(raw json.RawMessage, last, offset int, tools bool, toolLimit int) string {
 	var chat engine.Chat
 	_ = json.Unmarshal(raw, &chat)
 	var b strings.Builder
@@ -450,11 +463,25 @@ func conversationText(raw json.RawMessage, last int, tools bool) string {
 	fmt.Fprintln(&b, mcpEffortDetails(&chat))
 	asks := map[string]bool{}
 	msgs := chat.Messages
-	if last > 0 && last < len(msgs) {
-		fmt.Fprintf(&b, "\n(%d earlier messages left out)\n", len(msgs)-last)
-		msgs = msgs[len(msgs)-last:]
+	n := len(msgs)
+	start, end, next := pageWindow(n, last, offset)
+	if start > 0 {
+		fmt.Fprintf(&b, "\n(%d earlier messages left out)\n", start)
 	}
-	for _, m := range msgs {
+	if offset > 0 {
+		fmt.Fprintf(&b, "\n(%d newest messages left out)\n", offset)
+	}
+	for _, m := range msgs[:start] {
+		if m == nil {
+			continue
+		}
+		for _, c := range m.ToolCalls {
+			if c.Function.Name == "ask_user" {
+				asks[c.ID] = true
+			}
+		}
+	}
+	for _, m := range msgs[start:end] {
 		if m == nil {
 			continue
 		}
@@ -486,7 +513,7 @@ func conversationText(raw json.RawMessage, last int, tools bool) string {
 					asks[c.ID] = true
 					fmt.Fprintf(&b, "\n## Assistant asks (ask_user)\n%s\n", c.Function.Arguments)
 				} else if tools {
-					fmt.Fprintf(&b, "- call %s %s\n", c.Function.Name, assistant.Cut(c.Function.Arguments, 300))
+					fmt.Fprintf(&b, "- call %s %s\n", c.Function.Name, transcriptExcerpt(c.Function.Arguments, toolLimit))
 				}
 			}
 			if tools && m.Error != "" {
@@ -499,35 +526,63 @@ func conversationText(raw json.RawMessage, last int, tools bool) string {
 			case tools && (m.Name == "agent_note" || m.Name == "agent_report"):
 				// The note itself is in the call; its result says nothing more.
 			case tools && (m.Status == "error" || m.Status == "denied" || strings.HasPrefix(assistant.ContentText(m.Content), "Interrupted")):
-				fmt.Fprintf(&b, "  → %s: %s\n", m.Status, assistant.Cut(strings.TrimSpace(assistant.ContentText(m.Content)), 300))
+				fmt.Fprintf(&b, "  → %s: %s\n", m.Status, transcriptExcerpt(strings.TrimSpace(assistant.ContentText(m.Content)), toolLimit))
 			}
 		}
 	}
-	return strings.TrimSpace(b.String())
+	return strings.TrimSpace(b.String()) + pageNote(n, start, end, next, "messages")
+}
+
+// pageWindow bounds a read of a list: offset skips the newest entries, last bounds the ones
+// kept. start and end give the window; next is the offset that reads the older part.
+func pageWindow(n, last, offset int) (start, end, next int) {
+	if offset < 0 {
+		offset = 0
+	}
+	if offset > n {
+		offset = n
+	}
+	end = n - offset
+	start = 0
+	if last > 0 && last < end {
+		start = end - last
+	}
+	return start, end, n - start
+}
+
+// pageNote names the window a bounded read shows, and the offset that continues to the
+// older part. It is empty when the whole list is shown.
+func pageNote(n, start, end, next int, what string) string {
+	if start == 0 && end >= n {
+		return ""
+	}
+	if start == 0 {
+		return fmt.Sprintf("\n(showing %s %d-%d of %d)", what, start+1, end, n)
+	}
+	return fmt.Sprintf("\n(showing %s %d-%d of %d · read the older part with offset=%d)", what, start+1, end, n, next)
 }
 
 // acpThreadText is the thread of a session of the Agents tool as kanban_conversation gives
 // it: the prompts and answers, the questions; with tools, the tool calls and the notices.
-// cut bounds the text of each entry (0: no cut), last the entries kept.
-func acpThreadText(info acp.Info, entries []acp.Entry, last int, tools bool, cut int) string {
-	short := func(t string) string {
-		if cut > 0 {
-			return assistant.Cut(t, cut)
-		}
-		return t
-	}
+// toolLimit bounds tool titles (0: no cut), last the entries kept, offset the newest
+// entries skipped before them.
+func acpThreadText(info acp.Info, entries []acp.Entry, last, offset int, tools bool, toolLimit int) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# Agent session: %s (%s, %s)\n", info.Title, info.Name, info.State)
-	if last > 0 && last < len(entries) {
-		fmt.Fprintf(&b, "\n(%d earlier entries left out)\n", len(entries)-last)
-		entries = entries[len(entries)-last:]
+	n := len(entries)
+	start, end, next := pageWindow(n, last, offset)
+	if start > 0 {
+		fmt.Fprintf(&b, "\n(%d earlier entries left out)\n", start)
 	}
-	for _, e := range entries {
+	if offset > 0 {
+		fmt.Fprintf(&b, "\n(%d newest entries left out)\n", offset)
+	}
+	for _, e := range entries[start:end] {
 		switch e.Kind {
 		case "user":
-			fmt.Fprintf(&b, "\n## User\n%s\n", strings.TrimSpace(short(e.Text)))
+			fmt.Fprintf(&b, "\n## User\n%s\n", strings.TrimSpace(e.Text))
 		case "agent":
-			fmt.Fprintf(&b, "\n## %s\n%s\n", info.Name, strings.TrimSpace(short(e.Text)))
+			fmt.Fprintf(&b, "\n## %s\n%s\n", info.Name, strings.TrimSpace(e.Text))
 		case "permission":
 			outcome := e.Outcome
 			if outcome == "" {
@@ -543,7 +598,7 @@ func acpThreadText(info acp.Info, entries []acp.Entry, last int, tools bool, cut
 			}
 		case "tool":
 			if tools {
-				fmt.Fprintf(&b, "- %s %s (%s)\n", e.ToolKind, assistant.Cut(e.Title, 300), e.Status)
+				fmt.Fprintf(&b, "- %s %s (%s)\n", e.ToolKind, transcriptExcerpt(e.Title, toolLimit), e.Status)
 			}
 		case "notice", "error":
 			if tools {
@@ -551,5 +606,5 @@ func acpThreadText(info acp.Info, entries []acp.Entry, last int, tools bool, cut
 			}
 		}
 	}
-	return b.String()
+	return b.String() + pageNote(n, start, end, next, "entries")
 }

@@ -64,7 +64,8 @@ const fake = http.createServer(async (req, res) => {
       sse(res, { tool_calls: calls([['format', 'ask_user', { questions: [{ question: 'Which format for this ticket?', options: [{ label: 'CSV' }, { label: 'JSON' }] }] }]]) })
       return end(res, 'tool_calls')
     }
-    sse(res, { content: 'Development answer: ' + text(last) })
+    const report = text(last).startsWith('Supervisor steer') ? '\n\n' + 'été '.repeat(2200) + 'end of report' : ''
+    sse(res, { content: 'Development answer: ' + text(last) + report })
     return end(res)
   }
   if (firstUser === 'Supervisor conversation') {
@@ -600,18 +601,7 @@ run(async ({ page, browser }) => {
     await kp.waitForSelector('.ai-msg.user:has-text("Supervisor conversation")')
     const supervisorEffortTitle = await kp.getAttribute('[data-testid=ai-launch-effort]', 'title')
     assert(supervisorEffortTitle.includes('Requested effort: Medium') && supervisorEffortTitle.includes('Latest step effort: Medium'), 'the Assistant shows launch and step effort after reload')
-    const coldContext = await browser.newContext()
-    try {
-      const cold = await coldContext.newPage()
-      await cold.goto(localURL)
-      await cold.locator('[name=token]').fill(process.env.E2E_TOKEN)
-      await cold.getByRole('button', { name: 'Open', exact: true }).click()
-      await cold.locator('.ai-msg.user:has-text("Supervisor conversation")').waitFor()
-      await cold.locator('.ai-msg.assistant .md:has-text("Supervisor analysis finished.")').waitFor()
-      assert(true, 'a cold local link opens the MCP conversation after token sign-in')
-    } finally {
-      await coldContext.close()
-    }
+    assert(true, 'the Assistant sidebar reopens the MCP conversation after reload')
     if (await kp.isVisible('[data-testid=ai-sidebar]')) await kp.click(historyButton)
 
     // Mobile: the idea is answered by swiping the card (right = Yes), and the compare stacks.
@@ -834,6 +824,53 @@ run(async ({ page, browser }) => {
       await ok('kanban_answer', { ...args, answers: [['CSV']] })
       await kp.waitForSelector('.ai-msg.assistant:not(.live) .md:has-text("Development answer:"):has-text("CSV")', { timeout: 15000 })
       await kp.waitForSelector('[data-testid=send]')
+
+      // A Supervisor with an Assistant grant inspects and steers the development of the
+      // ticket in its granted worktree, window by window.
+      const seen = await ok('assistant_list', { cwd, query: 'MCP worktree fixture' }, observer)
+      assert(seen.includes(chat) && seen.includes('ticket #' + id), 'the Supervisor lists the ticket development: ' + seen)
+      const windows = []
+      let off = 0
+      for (let step = 0; step < 14; step++) {
+        const w = await ok('assistant_read', { cwd, chat, last: 1, offset: off, tools: true }, observer)
+        windows.push(w)
+        const next = w.match(/read the older part with offset=(\d+)/)
+        if (!next) break
+        off = Number(next[1])
+      }
+      const walked = windows.join('\n')
+      assert(windows.length > 3 && walked.includes('Develop ticket #' + id) &&
+        walked.includes('the path is outside the ticket worktree') && walked.includes('Development answer:'),
+        'the Supervisor walks the whole transcript with last and offset: ' + windows.length + ' windows')
+      const steered = await ok('assistant_send', { cwd, chat, message: 'Supervisor steer' }, observer)
+      assert(steered.includes('Message sent'), 'assistant_send steers the ticket development: ' + steered)
+      await kp.waitForSelector('.ai-msg.user:has-text("Supervisor steer")', { timeout: 10000 })
+      await kp.waitForSelector('.ai-msg.assistant:not(.live) .md:has-text("Development answer: Supervisor steer")', { timeout: 15000 })
+      await kp.waitForSelector('[data-testid=send]')
+      const reportChunk = await ok('assistant_read', { cwd, chat, last: 1 }, observer)
+      const continuation = reportChunk.match(/\n\(report cut at 8 KiB · continue this window with byte_offset=(\d+)\)$/)
+      if (!continuation) throw new Error('The oversized answer did not supply a byte offset')
+      const tail = await ok('assistant_read', { cwd, chat, last: 1, byte_offset: Number(continuation[1]) }, observer)
+      const report = reportChunk.slice(0, continuation.index) + tail
+      assert(report.includes('été '.repeat(2200) + 'end of report'), 'the Supervisor reconstructs the full oversized answer')
+      const noGrant = await mcp('assistant_read', { cwd, chat }, sup)
+      assert(noGrant.result.isError && mcpText(noGrant).includes('unavailable to this MCP profile'),
+        'a Supervisor without an Assistant grant cannot read it: ' + mcpText(noGrant))
+
+      // The cold local link, checked last: its assertion fails on main, for a reason unrelated to this ticket.
+      const coldContext = await browser.newContext()
+      try {
+        const cold = await coldContext.newPage()
+        await cold.goto(localURL)
+        await cold.locator('[name=token]').fill(process.env.E2E_TOKEN)
+        await cold.getByRole('button', { name: 'Open', exact: true }).click()
+        await cold.locator('.ai-msg.user:has-text("Supervisor conversation")').waitFor()
+        await cold.locator('.ai-msg.assistant .md:has-text("Supervisor analysis finished.")').waitFor()
+        assert(true, 'a cold local link opens the MCP conversation after token sign-in')
+      } finally {
+        await coldContext.close()
+      }
+
       const acp = await mcp('agent_start', { cwd, id, provider: 'claude', message: 'Wait until later' }, sup)
       assert(!acp.result.isError, 'ACP can start after the Assistant turn: ' + mcpText(acp))
       const session = mcpText(acp).match(/Session (\w+) of/)?.[1]

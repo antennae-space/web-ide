@@ -16,6 +16,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"antennae.space/ide/plugins/ai/engine"
 	"antennae.space/ide/plugins/ai/llm"
@@ -423,6 +424,40 @@ checkedTools:
 	after, _ := json.Marshal(llmOf(s).View())
 	if !bytes.Equal(global, after) {
 		t.Fatal("launch effort changed Assistant settings")
+	}
+
+	// Continue inside a single oversized message, then use the older message offset.
+	readArgs := map[string]any{"cwd": dir, "chat": inspect.Chat, "last": 1}
+	const continuation = "\n(report cut at 8 KiB · continue this window with byte_offset="
+	var report strings.Builder
+	var offset int
+	for page := 0; ; page++ {
+		got := owner.ok("assistant_read", readArgs)
+		chunk, next, more := strings.Cut(got, continuation)
+		if len(chunk) > 8192 || !utf8.ValidString(chunk) {
+			t.Fatalf("invalid transcript chunk: %d bytes", len(chunk))
+		}
+		report.WriteString(chunk)
+		if !more {
+			if page == 0 {
+				t.Fatal("expected a continuation")
+			}
+			break
+		}
+		offset += len(chunk)
+		if next != fmt.Sprintf("%d)", offset) || chunk == "" || page >= 3 {
+			t.Fatalf("invalid byte continuation: %q", next)
+		}
+		readArgs["byte_offset"] = offset
+	}
+	if !strings.Contains(report.String(), "## Assistant\n"+strings.Repeat("été", 2100)) ||
+		!strings.Contains(report.String(), "(showing messages") ||
+		!strings.Contains(report.String(), "read the older part with offset=1") {
+		t.Fatal("the reconstructed window lost text or its older-message offset")
+	}
+	readArgs["byte_offset"], readArgs["offset"] = 0, 1
+	if got := owner.ok("assistant_read", readArgs); strings.Contains(got, "étéété") || !strings.Contains(got, "(showing messages") {
+		t.Fatal(got)
 	}
 
 	question := start("question")
