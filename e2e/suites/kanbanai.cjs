@@ -827,6 +827,33 @@ run(async ({ page, browser }) => {
       await ok('kanban_answer', { ...args, answers: [['CSV']] })
       await kp.waitForSelector('.ai-msg.assistant:not(.live) .md:has-text("Development answer:"):has-text("CSV")', { timeout: 15000 })
       await kp.waitForSelector('[data-testid=send]')
+
+      // A Supervisor with an Assistant grant inspects and steers the development of the
+      // ticket in its granted worktree, window by window.
+      const seen = await ok('assistant_list', { cwd, query: 'MCP worktree fixture' }, observer)
+      assert(seen.includes(chat) && seen.includes('ticket #' + id), 'the Supervisor lists the ticket development: ' + seen)
+      const windows = []
+      let off = 0
+      for (let step = 0; step < 14; step++) {
+        const w = await ok('assistant_read', { cwd, chat, last: 1, offset: off, tools: true }, observer)
+        windows.push(w)
+        const next = w.match(/read the older part with offset=(\d+)/)
+        if (!next) break
+        off = Number(next[1])
+      }
+      const walked = windows.join('\n')
+      assert(windows.length > 3 && walked.includes('Develop ticket #' + id) &&
+        walked.includes('the path is outside the ticket worktree') && walked.includes('Development answer:'),
+        'the Supervisor walks the whole transcript with last and offset: ' + windows.length + ' windows')
+      const steered = await ok('assistant_send', { cwd, chat, message: 'Supervisor steer' }, observer)
+      assert(steered.includes('Message sent'), 'assistant_send steers the ticket development: ' + steered)
+      await kp.waitForSelector('.ai-msg.user:has-text("Supervisor steer")', { timeout: 10000 })
+      await kp.waitForSelector('.ai-msg.assistant:not(.live) .md:has-text("Development answer: Supervisor steer")', { timeout: 15000 })
+      await kp.waitForSelector('[data-testid=send]')
+      const noGrant = await mcp('assistant_read', { cwd, chat }, sup)
+      assert(noGrant.result.isError && mcpText(noGrant).includes('unavailable to this MCP profile'),
+        'a Supervisor without an Assistant grant cannot read it: ' + mcpText(noGrant))
+
       const acp = await mcp('agent_start', { cwd, id, provider: 'claude', message: 'Wait until later' }, sup)
       assert(!acp.result.isError, 'ACP can start after the Assistant turn: ' + mcpText(acp))
       const session = mcpText(acp).match(/Session (\w+) of/)?.[1]

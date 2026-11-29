@@ -67,15 +67,25 @@ func delegationJSON(result delegationResult) string {
 	return string(data)
 }
 
-func delegationCut(text string) string {
+// delegationCut bounds a delegation report at 8 KiB and tells when the text was cut.
+func delegationCut(text string) (string, bool) {
 	if len(text) <= delegationResultBytes {
-		return text
+		return text, false
 	}
 	end := delegationResultBytes
 	for !utf8.RuneStart(text[end]) {
 		end--
 	}
-	return text[:end]
+	return text[:end], true
+}
+
+// boundDelegation cuts a delegation report and says how to read the rest of it.
+func boundDelegation(text string) string {
+	cut, truncated := delegationCut(text)
+	if truncated {
+		cut += "\n(report cut at 8 KiB · read the whole transcript with last and offset)"
+	}
+	return cut
 }
 
 // Use the sub-agent default, or the Assistant's last selection if the user
@@ -215,7 +225,7 @@ func delegationSnapshot(c *engine.Chat) delegationResult {
 	}
 	for _, field := range []*string{&res.Question, &res.Error, &res.Answer} {
 		if len(*field) > delegationResultBytes {
-			*field = delegationCut(*field)
+			*field, _ = delegationCut(*field)
 			res.Truncated = true
 		}
 	}

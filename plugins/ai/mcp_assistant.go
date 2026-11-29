@@ -49,25 +49,27 @@ func (s *A) assistantMCPTools() []plugins.MCPTool {
 				}
 				text := strings.Join(lines, "\n")
 				if sc.BoundedAssistant() {
-					text = delegationCut(text)
+					text = boundDelegation(text)
 				}
 				return text, err
 			},
 		},
 		{
 			Name:        "assistant_read",
-			Description: "Reads an Assistant conversation in the project, including questions waiting for the user. For Supervisor inspection of an ACP delegation, includes the parent session and current turn state.",
+			Description: "Reads an Assistant conversation in the project, including questions waiting for the user. For Supervisor inspection of an ACP delegation, includes the parent session and current turn state. last and offset bound the window read; the reply names the window and the offset that reads the older part.",
 			Props: map[string]any{
-				"chat":  chat,
-				"last":  map[string]any{"type": "integer", "description": "Maximum number of recent messages, default all"},
-				"tools": map[string]any{"type": "boolean", "description": "Include tool calls and errors"},
+				"chat":   chat,
+				"last":   map[string]any{"type": "integer", "description": "Maximum number of messages in the window, default all"},
+				"offset": map[string]any{"type": "integer", "description": "Newest messages to skip before the window, default 0"},
+				"tools":  map[string]any{"type": "boolean", "description": "Include tool calls and errors"},
 			},
 			Required: []string{"chat"},
 			Run: func(_ context.Context, sc plugins.MCPScope, raw json.RawMessage) (string, error) {
 				a, err := bind[struct {
-					Chat  string
-					Last  int
-					Tools bool
+					Chat   string
+					Last   int
+					Offset int
+					Tools  bool
 				}](raw)
 				if err != nil {
 					return "", err
@@ -80,7 +82,7 @@ func (s *A) assistantMCPTools() []plugins.MCPTool {
 				if err != nil {
 					return "", err
 				}
-				text := conversationText(data, a.Last, a.Tools) + pendingQuestions(c, "The user can answer in the Questions tool of the IDE.")
+				text := conversationText(data, a.Last, a.Offset, a.Tools) + pendingQuestions(c, "The user can answer in the Questions tool of the IDE.")
 				if details := mcpInspectionDetails(sc, c); details != "" {
 					text = details + "\n\n" + text
 				}
@@ -88,7 +90,7 @@ func (s *A) assistantMCPTools() []plugins.MCPTool {
 					return "", errMCPConversation
 				}
 				if c.Delegation != nil {
-					text = delegationCut(text)
+					text = boundDelegation(text)
 				}
 				public, local := conversationURLs(sc, c.ID)
 				if public != "" {
@@ -219,17 +221,33 @@ func (s *A) mcpChatAllowed(sc plugins.MCPScope, c *engine.Chat) bool {
 	return mcpChatAllowedIn(sc, c, s.runProject(c, sc.Root.ID, sc.Root.ID))
 }
 
+// Two authorizations, checked in the same order for list, read and send. A delegated
+// read-only chat belongs to the caller that started it, in the exact project. An ordinary
+// chat is scoped by its project: a Developer grant covers its conversations, a Supervisor
+// grant covers the conversations linked to a ticket.
 func mcpChatAllowedIn(sc plugins.MCPScope, c *engine.Chat, project string) bool {
+	if sc.AllowsProject != nil && !sc.AllowsProject(project, sc.Root.ID) {
+		return false
+	}
 	if c.Delegation != nil || sc.ACPParent != "" {
 		return c.Delegation != nil && sc.BoundedAssistant() && c.Delegation.Parent == sc.ACPParent &&
 			c.MCPOwner == sc.Identity && c.MCPProject == sc.Here.ID && project == c.MCPProject &&
-			sc.AllowsProject != nil && sc.AllowsProject(project, sc.Root.ID) &&
 			sc.RefreshDelegationGrant != nil && sc.RefreshDelegationGrant()
 	}
-	if sc.Supervisor && (c.MCPOwner != sc.Identity || !c.MCPTextOnly) {
-		return false
+	if sc.Supervisor {
+		return supervisorChatAllowed(sc, c)
 	}
-	return sc.AllowsProject == nil || sc.AllowsProject(project, sc.Root.ID)
+	return true
+}
+
+// A Supervisor with an Assistant grant reads and steers the conversations a ticket links in
+// its granted project, and its own text-only conversations. A sub-agent stays inside the tree
+// that started it, and a chat with no ticket stays out of the Supervisor's scope.
+func supervisorChatAllowed(sc plugins.MCPScope, c *engine.Chat) bool {
+	if c.MCPOwner == sc.Identity && c.MCPTextOnly {
+		return true
+	}
+	return c.Ticket != nil && c.Parent == "" && c.Agent == nil
 }
 
 // Recover an interrupted manual conversation only after checking its grant.
