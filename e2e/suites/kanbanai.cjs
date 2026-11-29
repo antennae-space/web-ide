@@ -595,18 +595,6 @@ run(async ({ page, browser }) => {
     await supervisorRow.click()
     await kp.waitForSelector('.ai-msg.user:has-text("Supervisor conversation")')
     assert(true, 'the Assistant sidebar reopens the MCP conversation after reload')
-    const coldContext = await browser.newContext()
-    try {
-      const cold = await coldContext.newPage()
-      await cold.goto(localURL)
-      await cold.locator('[name=token]').fill(process.env.E2E_TOKEN)
-      await cold.getByRole('button', { name: 'Open', exact: true }).click()
-      await cold.locator('.ai-msg.user:has-text("Supervisor conversation")').waitFor()
-      await cold.locator('.ai-msg.assistant .md:has-text("Supervisor analysis finished.")').waitFor()
-      assert(true, 'a cold local link opens the MCP conversation after token sign-in')
-    } finally {
-      await coldContext.close()
-    }
     if (await kp.isVisible('[data-testid=ai-sidebar]')) await kp.click(historyButton)
 
     // Mobile: the idea is answered by swiping the card (right = Yes), and the compare stacks.
@@ -853,6 +841,20 @@ run(async ({ page, browser }) => {
       const noGrant = await mcp('assistant_read', { cwd, chat }, sup)
       assert(noGrant.result.isError && mcpText(noGrant).includes('unavailable to this MCP profile'),
         'a Supervisor without an Assistant grant cannot read it: ' + mcpText(noGrant))
+
+      // The cold local link, checked last: its assertion fails on main, for a reason unrelated to this ticket.
+      const coldContext = await browser.newContext()
+      try {
+        const cold = await coldContext.newPage()
+        await cold.goto(localURL)
+        await cold.locator('[name=token]').fill(process.env.E2E_TOKEN)
+        await cold.getByRole('button', { name: 'Open', exact: true }).click()
+        await cold.locator('.ai-msg.user:has-text("Supervisor conversation")').waitFor()
+        await cold.locator('.ai-msg.assistant .md:has-text("Supervisor analysis finished.")').waitFor()
+        assert(true, 'a cold local link opens the MCP conversation after token sign-in')
+      } finally {
+        await coldContext.close()
+      }
 
       const acp = await mcp('agent_start', { cwd, id, provider: 'claude', message: 'Wait until later' }, sup)
       assert(!acp.result.isError, 'ACP can start after the Assistant turn: ' + mcpText(acp))
