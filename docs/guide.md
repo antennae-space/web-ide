@@ -52,6 +52,8 @@ A cloud provider (OpenAI, OpenRouter, any OpenAI-compatible API) is a server of 
 
 **The web.** In the *Web* tab of the settings, pick Brave Search (paste its API key) or a SearXNG (its address; turn its JSON format on). The assistant then searches the web (`web_search`) and reads pages (`web_fetch`). A page can hold instructions written to mislead the assistant. So, once web content is in a conversation, the top bar shows 🌐 *web content*. From then on, its commands, file changes, tools that change something and kanban writes ask you, with a line that says why. Check them before you allow them. `web_fetch` reads only the URLs you wrote, the URLs of the search results and the links of the pages it read. It never reads an address of your machine or your network. An image of an answer that comes from the web shows as a link: it loads only when you click it.
 
+**Approvals.** The assistant asks before sensitive shell commands, even in Build mode. It asks in every mode when a tool accesses a known secret folder or file. A file change outside the project and the scratch folder needs its own approval. Choose *Refuse* to stop the pending action.
+
 The pictures of this guide are made with Qwen3.8 27B on llama.cpp.
 
 **Aliases** are short texts you keep at hand. Type `/` in the message box of the assistant or of an agent and pick one (`/scr`, `/ref` and `/q` are there at the start): its text goes in the box, and you can change it before you send. Edit them in the *Aliases* tab of the settings of the assistant; they are the same in every project. When a command has the same name, the command stays in the list and the alias does not show in that box.

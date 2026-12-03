@@ -81,14 +81,19 @@ func TestToolRegistryResolution(t *testing.T) {
 
 func TestDispatchCanonicalArguments(t *testing.T) {
 	dir := t.TempDir()
-	s, _ := newTestA(t, dir)
+	s, project := newTestA(t, dir)
+	cc, err := s.chatLocOf(project)
+	if err != nil {
+		t.Fatal(err)
+	}
 	rt, err := runtime.Open(projects.Project{Type: "local", Path: dir}, sshx.Creds{}, runtime.Deps{}, func(string, any, string) {})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(rt.Close)
 	ref := &runtimeRef{rt: rt}
-	r := &assistantRun{ctx: context.Background(), chat: &engine.Chat{Mode: engine.Build, MCPDevelopment: true}}
+	r := &assistantRun{id: "canonical", loc: cc.loc, root: project, project: project, ctx: context.Background(),
+		state: "running", chat: &engine.Chat{ID: "canonical", Mode: engine.Build, MCPDevelopment: true}}
 
 	read := assistantTools.native["read_file"]
 	read.adapt = func(a assistant.Args) (assistant.Args, error) {
@@ -111,6 +116,19 @@ func TestDispatchCanonicalArguments(t *testing.T) {
 	call.Function.Arguments = `{"file":"inside.txt"}`
 	if res := s.dispatchTool(r, ref, read, call, engine.Build); res.Status != "ok" || !strings.Contains(res.Content, "fixture content") {
 		t.Fatalf("read did not use the adapted path: %+v", res)
+	}
+
+	if err := os.WriteFile(filepath.Join(dir, ".env"), []byte("protected fixture\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	seen, stop := answerApprovals(r, false)
+	defer stop()
+	call.Function.Arguments = `{"file":".env"}`
+	res := s.dispatchTool(r, ref, read, call, engine.Build)
+	if res.Status != "denied" || len(*seen) != 1 || (*seen)[0].Kind != "tool" ||
+		(*seen)[0].Tool != "read_file" || (*seen)[0].Path != ".env" ||
+		(*seen)[0].Call.ID != call.ID || (*seen)[0].Call.Function.Arguments != `{"path":".env"}` {
+		t.Fatalf("secret check did not use the canonical call: %+v, %+v", res, *seen)
 	}
 
 	r.chat.MCPDevelopment = false

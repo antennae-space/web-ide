@@ -23,6 +23,35 @@ function finish(res, reason, usage) {
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const call = (id, name, args) => ({ index: 0, id, type: 'function', function: { name, arguments: JSON.stringify(args) } })
+const guardCalls = [
+  ['bash', { command: `python3 -c 'print("guard fixture")'` }],
+  ['bash', { command: 'git push fixture' }],
+  ['read_file', { path: '~/.ssh/fixture.txt' }],
+  ['search_text', { query: 'guard fixture' }],
+  ['write_file', { path: '../guard-fixture.txt', content: 'guard fixture\n' }],
+]
+
+async function checkGuards(page) {
+  const approval = page.locator('[data-testid=ai-approval]')
+  const mode = page.locator('[data-testid=ai-mode]')
+  fs.writeFileSync(WS + '/demo/.env', 'guard fixture\n')
+  for (let i = 0; i < 4 && !(await mode.textContent()).includes('Build'); i++) await mode.click()
+  assert((await mode.textContent()).includes('Build'), 'the guard fixtures run in Build mode')
+  await page.click('[data-testid=ai-options]')
+  await page.waitForSelector('[data-testid=opt-tools]')
+  assert(!(await page.isVisible('[data-testid=opt-auto]')), 'outside edits have no opt-out switch')
+  await page.keyboard.press('Escape')
+  await page.fill('.ai-composer .ed-content', 'Check the approval fixtures')
+  await page.keyboard.press('Enter')
+  for (const [name, args] of guardCalls) {
+    const expected = args.command ?? (name === 'write_file' ? 'guard-fixture.txt' : name)
+    await approval.filter({ hasText: expected }).waitFor({ timeout: 10000 })
+    assert(!(await approval.locator('input[type=checkbox]').count()), `no persistent approval for ${expected}`)
+    await approval.getByRole('button', { name: 'Refuse' }).click()
+  }
+  await page.waitForSelector('.ai-msg.assistant:not(.live) .md:has-text("All fixture calls were refused.")', { timeout: 10000 })
+  assert(!fs.existsSync(WS + '/guard-fixture.txt'), 'the refused write did not create an outside file')
+}
 
 /** Smallest valid PDF with one line of text. */
 function tinyPdf(text) {
@@ -118,6 +147,17 @@ const fake = http.createServer(async (req, res) => {
   const userText = (m) => (typeof m.content === 'string' ? m.content : m.content.map((p) => p.text ?? '').join(' '))
   const lastUser = [...msgs].reverse().find((m) => m.role === 'user')
   const toolResults = msgs.filter((m) => m.role === 'tool').length
+
+  if (userText(lastUser).includes('Check the approval fixtures')) {
+    const next = guardCalls[toolResults]
+    if (next) {
+      chunk(res, { tool_calls: [call(`guard${toolResults}`, ...next)] })
+      return finish(res, 'tool_calls')
+    }
+    const refused = msgs.filter((m) => m.role === 'tool').every((m) => m.content.includes('The user refused'))
+    chunk(res, { content: refused ? 'All fixture calls were refused.' : 'A fixture call was not refused.' })
+    return finish(res, 'stop')
+  }
 
   if (userText(lastUser).includes('slowly')) {
     res.on('close', () => (slowClosed = true))
@@ -231,8 +271,9 @@ const fake = http.createServer(async (req, res) => {
 })
 
 run(async ({ page, ctx }) => {
+  const guardsOnly = process.env.E2E_LLM_GUARDS_ONLY === '1'
   // The Go blocks of the answers are highlighted by the language pack lang-go (#146).
-  await installOfficial('lang-go')
+  if (!guardsOnly) await installOfficial('lang-go')
   await new Promise((r) => fake.listen(0, '127.0.0.1', r))
   await new Promise((r) => only.listen(0, '127.0.0.1', r))
   await new Promise((r) => web.listen(webPort, '127.0.0.1', r))
@@ -255,6 +296,11 @@ run(async ({ page, ctx }) => {
     assert(true, 'server added, the model chosen automatically is a chat one (audio-gen is loaded and sorts first)')
     const stored = JSON.parse(fs.readFileSync(process.env.E2E_WS + '/../data/llm.json', 'utf8'))
     assert(stored.servers[0].url === `http://127.0.0.1:${port}` && stored.model === 'fake-model', 'configuration saved in llm.json')
+
+    if (guardsOnly) {
+      await checkGuards(page)
+      return
+    }
 
     // The lists follow what each model outputs (#275), and the badges tell "vision" (reading
     // images) from "image" (making them).
@@ -647,6 +693,9 @@ run(async ({ page, ctx }) => {
     await page.waitForSelector('.ai-msg.assistant .md a.md-remote-img', { timeout: 5000 })
     const remoteImgs = await page.$$eval('.ai-msg img', (e) => e.filter((i) => /^https?:/.test(i.getAttribute('src') ?? '')).length)
     assert(remoteImgs === 0 && !webHits.some((u) => u.startsWith('/pixel')), 'a remote image in an answer does not load: ' + webHits.join(' '))
+
+    await page.click('[data-testid=assistant-new]')
+    await checkGuards(page)
   } finally {
     fake.close()
     only.close()

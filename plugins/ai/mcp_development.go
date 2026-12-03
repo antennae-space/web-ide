@@ -63,13 +63,6 @@ func mcpAssistantToolAllowed(c *engine.Chat, name string) bool {
 	}
 }
 
-// Analysis reads through an os.Root, so a path swapped after validation cannot
-// leave the worktree. The registered project check also excludes nested projects.
-func (s *A) mcpAnalysisFile(rt *runtime.Runtime, name string, a assistant.Args) (assistant.ToolResult, error) {
-	path := assistant.AbsPath(rt.Root, a.Str("path"))
-	return s.mcpProjectFile(rt, name, path, a, false)
-}
-
 func (s *A) mcpFilePath(rt *runtime.Runtime, path string, execution bool) (string, error) {
 	if err := checkMCPWorktreePath(rt.Root, path); err != nil {
 		return "", err
@@ -84,10 +77,26 @@ func (s *A) mcpFilePath(rt *runtime.Runtime, path string, execution bool) (strin
 	return rel, nil
 }
 
-func (s *A) mcpProjectFile(rt *runtime.Runtime, name, path string, a assistant.Args, execution bool) (assistant.ToolResult, error) {
+// Scoped file tools use os.Root to keep reads inside the worktree.
+func (s *A) mcpProjectFile(rt *runtime.Runtime, name string, a assistant.Args, execution bool, askSecret func(string) error) (assistant.ToolResult, error) {
+	target := a.Str("path")
+	if target == "" && name == "list_dir" {
+		target = rt.Root
+	}
+	path := assistant.AbsPath(rt.Root, target)
 	rel, err := s.mcpFilePath(rt, path, execution)
 	if err != nil {
 		return assistant.ToolResult{}, err
+	}
+	if assistant.SecretArgument(rt.Root, target) {
+		if err := askSecret(target); err != nil {
+			return assistant.ToolResult{}, err
+		}
+		// The path may change while the user answers. Recheck the delegation's scope.
+		rel, err = s.mcpFilePath(rt, path, execution)
+		if err != nil {
+			return assistant.ToolResult{}, err
+		}
 	}
 	if name == "list_dir" {
 		dir, err := os.OpenRoot(rt.Root)

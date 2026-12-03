@@ -345,7 +345,6 @@ export function setMode(mode: Mode) {
 export function assistantOptions() {
   const file = activeFile()
   return {
-    autoApply: prefs.autoApply,
     think: prefs.think,
     effort: chat.requestedEffort ?? chat.ticket?.effort ?? prefs.effort,
     effortTool: prefs.effortTool,
@@ -417,10 +416,10 @@ export function dismissPlan(index: number) {
 }
 
 /** The answer of the user to a change or a command waiting for them. */
-export function answerApproval(allow: boolean, always = false) {
+export function answerApproval(allow: boolean) {
   const a = approval()
   if (!a) return
-  request('assistant.approve', { id: chat.id, approval: a.id, allow, always }).catch(() => {})
+  request('assistant.approve', { id: chat.id, approval: a.id, allow }).catch(() => {})
 }
 
 /** Index of the last message written by the user (not a summary), -1 when none. */

@@ -121,6 +121,9 @@ func Local(ctx context.Context, root string, o Options) (*Result, error) {
 			if p != root && (runtime.SkipDirs[d.Name()] || runtime.InExcluded(filepath.ToSlash(p), o.Exclude)) {
 				return filepath.SkipDir
 			}
+			if o.BeforeRead != nil {
+				return o.BeforeRead(p)
+			}
 			return nil
 		}
 		if !d.Type().IsRegular() || !included(d.Name(), o.Include) {
@@ -128,6 +131,11 @@ func Local(ctx context.Context, root string, o Options) (*Result, error) {
 		}
 		if fi, err := d.Info(); err != nil || fi.Size() > maxFileSize {
 			return nil
+		}
+		if o.BeforeRead != nil {
+			if err := o.BeforeRead(p); err != nil {
+				return err
+			}
 		}
 		data, err := os.ReadFile(p)
 		if err != nil || bytes.IndexByte(data[:min(len(data), 8000)], 0) >= 0 {

@@ -1,7 +1,7 @@
 // Messages of the conversation: welcome screen, user messages, answers with their reasoning
 // and tool steps, the answer being written with its live counters, edit confirmation.
 import { createEffect, createMemo, createSignal, For, Match, onCleanup, Show, Switch } from 'solid-js'
-import { approval, chat, config, live, liveSpeed, savePrefs, setPrefs, type Attachment, type ChatMessage, type Effort, type Part, type ToolCall } from './state'
+import { approval, chat, config, live, liveSpeed, type Attachment, type ChatMessage, type Effort, type Part, type ToolCall } from './state'
 import { answerApproval, currentMode, dismiss, otherModel, resume, retry, stepsSinceUser } from './assistant'
 import { AttachmentChip, callLabel, DiffBlock, formatDuration, formatTokens, Markdown, safeArgs, summaryText, toolIcons, toolVerbs } from './parts'
 import { absPath } from './uiTools'
@@ -784,7 +784,6 @@ function LiveStats() {
 
 function ApprovalCard() {
   const a = () => approval()!
-  let always = false
   return (
     <div class="ai-approval" data-testid="ai-approval">
       <Show when={a().tainted}>
@@ -806,6 +805,9 @@ function ApprovalCard() {
             <Icon name="sparkle" size={14} />
             <strong>{t('Call this tool?')}</strong>
             <span class="mono ellipsis">{a().tool}</span>
+            <Show when={a().path}>
+              {(p) => <span class="mono ellipsis" title={p()}>{relPath(p())}</span>}
+            </Show>
           </div>
           <pre class="ai-term ai-approval-cmd">{a().command}</pre>
         </Match>
@@ -813,9 +815,6 @@ function ApprovalCard() {
           <div class="ai-approval-head">
             <Icon name="terminal" size={14} />
             <strong>{t('Run this command?')}</strong>
-            <Show when={!a().tainted}>
-              <span class="muted small">{t('Plan mode: it may change something.')}</span>
-            </Show>
           </div>
           <pre class="ai-term ai-approval-cmd">
             <span class="ai-term-cmd">$ {a().command}</span>
@@ -823,26 +822,11 @@ function ApprovalCard() {
         </Match>
       </Switch>
       <div class="ai-approval-foot">
-        <Show when={a().kind === 'edit' && !a().tainted}>
-          <label class="check small">
-            <input type="checkbox" onChange={(e) => (always = e.currentTarget.checked)} />
-            {t('Do not ask again')}
-          </label>
-        </Show>
         <span class="grow" />
         <button class="btn" onClick={() => answerApproval(false)}>
           {t('Refuse')}
         </button>
-        <button
-          class="btn primary"
-          onClick={() => {
-            if (always) {
-              setPrefs('autoApply', true)
-              savePrefs()
-            }
-            answerApproval(true, always)
-          }}
-        >
+        <button class="btn primary" onClick={() => answerApproval(true)}>
           {a().kind === 'edit' ? t('Apply') : t('Run')}
         </button>
       </div>

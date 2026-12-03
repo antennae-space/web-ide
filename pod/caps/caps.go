@@ -59,6 +59,8 @@ type SearchOptions struct {
 	Max     int    `json:"max"`
 	// Exclude lists absolute folders left out (folders marked as excluded).
 	Exclude []string `json:"-"`
+	// BeforeRead checks a local path before search enters a folder or reads a file.
+	BeforeRead func(string) error `json:"-"`
 }
 
 type SearchMatch struct {

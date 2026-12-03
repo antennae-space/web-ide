@@ -367,6 +367,9 @@ _Avoid_: AI assistant, integrated assistant, local assistant, agent
 **Reasoning effort**
 How much reasoning a model is asked to do. An ACP agent announces the effort levels for its current model. The Assistant has fixed policies and a Dynamic policy that selects a level at each step.
 
+**Secret folder**
+A known folder of credentials that the assistant asks before it accesses. The same check applies to individual credential files such as `.env`.
+
 **Tool kit**
 What the tools of the assistant and those of the MCP share, kept in the core (`pod/assistant`): the definition of a tool, its arguments and result, the console tools, `ask_user`. The rest of the assistant (conversation, prompts, the tools of each mode) is the *engine* of the AI plugin.
 _Avoid_: toolbox, SDK

@@ -174,7 +174,6 @@ async function say(page, text) {
   const browser = await chromium.launch({ executablePath: chrome(), headless: true })
   const ctx = await browser.newContext({ viewport: VIEW, locale: 'en-US' })
   // The model applies its file changes without a confirmation for each one.
-  await ctx.addInitScript(() => localStorage.getItem('webide.llm.prefs') || localStorage.setItem('webide.llm.prefs', '{"autoApply":true}'))
   const page = await ctx.newPage()
   page.on('dialog', (d) => d.accept())
   page.on('pageerror', (e) => console.error('pageerror: ' + e.message))

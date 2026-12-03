@@ -147,10 +147,21 @@ func InZone(p string, dirs ...string) bool {
 	return false
 }
 
+// ResolvedInZone requires the target to stay in the zone after following symlinks.
+func ResolvedInZone(p string, dirs ...string) bool {
+	p = realPath(p)
+	for _, d := range dirs {
+		if under(realPath(d), p) {
+			return true
+		}
+	}
+	return false
+}
+
 // pathOf is the absolute path of the word w from dir; "/~" (out of every folder) when it
 // depends on the home or a variable.
 func pathOf(dir, w string) string {
-	if strings.HasPrefix(w, "~") || strings.Contains(w, "$") {
+	if strings.HasPrefix(w, "~") || strings.Contains(w, "$") || remoteURL(w) {
 		return "/~"
 	}
 	return resolvePath(dir, w)
@@ -296,8 +307,14 @@ func walk(command, cwd string, each func(words []string, dir string, redirs []st
 			} else if w == "" {
 				return false
 			} else {
+				if secretWords([]string{w}, dir) {
+					return false
+				}
 				redirs = append(redirs, pathOf(dir, w))
 			}
+		}
+		if secretWords(words, dir) {
+			return false
 		}
 		if len(words) > 0 && (words[0] == "cd" || words[0] == "pushd") {
 			if len(words) > 1 {
@@ -311,7 +328,8 @@ func walk(command, cwd string, each func(words []string, dir string, redirs []st
 			dir = "/~" // unknown: out of the project from now on
 			continue
 		}
-		if (len(words) > 0 || len(redirs) > 0) && !each(unwrap(words), dir, redirs) {
+		words = unwrap(words)
+		if (len(words) > 0 || len(redirs) > 0) && !each(words, dir, redirs) {
 			return false
 		}
 	}
@@ -325,6 +343,9 @@ func RunsFreely(command, root, cwd string) bool {
 		cwd = root
 	}
 	return walk(command, cwd, func(words []string, dir string, redirs []string) bool {
+		if asks(words, dir, []string{root, Scratch}) {
+			return false
+		}
 		// Output redirections to /dev/null or to the scratch folder only.
 		for _, t := range redirs {
 			if !InZone(t, "/dev/null", Scratch) {
@@ -335,13 +356,11 @@ func RunsFreely(command, root, cwd string) bool {
 	})
 }
 
-// Shells that run the command given by -c.
-var shells = setOf("sh", "bash", "zsh", "dash")
-
 // Commands that act beyond the files given to them: privileges, other machines, services,
 // processes, the network (a command that sends data out can leak a secret read before).
 var escapes = setOf("sudo", "su", "doas", "pkexec", "ssh", "scp", "sftp", "systemctl", "service", "shutdown", "reboot", "mount", "umount", "chroot", "crontab", "kill", "pkill", "killall",
-	"curl", "wget", "nc", "ncat", "netcat", "socat", "telnet", "ftp", "rsync", "http", "https", "xh")
+	"curl", "wget", "nc", "ncat", "netcat", "socat", "telnet", "ftp", "rsync", "http", "https", "xh",
+	"gh", "glab", "hub", "aws", "az", "gcloud", "gsutil", "kubectl", "oc", "helm", "terraform", "tofu", "flyctl", "vercel", "wrangler", "doctl", "heroku")
 
 // StaysIn tells whether a command touches nothing out of the folders dirs, so that it runs
 // without asking: reading commands run from anywhere on anything; the others run in the
@@ -350,6 +369,9 @@ var escapes = setOf("sudo", "su", "doas", "pkexec", "ssh", "scp", "sftp", "syste
 func StaysIn(command, cwd string, dirs ...string) bool {
 	args := append(dirs[:len(dirs):len(dirs)], "/dev/null") // where path arguments may be
 	return walk(command, cwd, func(words []string, dir string, redirs []string) bool {
+		if asks(words, dir, dirs) {
+			return false
+		}
 		for _, t := range redirs {
 			if t != "/dev/null" && !InZone(t, dirs...) {
 				return false
@@ -358,15 +380,8 @@ func StaysIn(command, cwd string, dirs ...string) bool {
 		if len(words) == 0 || readOnly(words) {
 			return true
 		}
-		if !InZone(dir, dirs...) || escapes[words[0]] {
+		if !InZone(dir, dirs...) {
 			return false
-		}
-		// A shell given a command (`bash -c "…"`, `eval "…"`): that command is checked.
-		if words[0] == "eval" {
-			return StaysIn(strings.Join(words[1:], " "), dir, dirs...)
-		}
-		if shells[words[0]] && len(words) > 2 && strings.HasPrefix(words[1], "-") && strings.Contains(words[1], "c") {
-			return StaysIn(words[2], dir, dirs...)
 		}
 		for _, w := range words {
 			if strings.HasPrefix(w, "-") {

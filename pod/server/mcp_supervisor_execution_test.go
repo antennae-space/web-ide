@@ -32,6 +32,12 @@ func TestMCPSupervisorExecution(t *testing.T) {
 	if err := os.Symlink(other, filepath.Join(dir, "outside")); err != nil {
 		t.Fatal(err)
 	}
+	const protectedFixture = "protected fixture content"
+	for name, contents := range map[string]string{".env": protectedFixture, "regular.txt": "regular fixture content"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(contents), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	const merge = "git merge --ff-only ticket-fixture"
 	const publish = "gh release create v0.0.0-fixture"
 	const build = "printf approved > release-check.txt"
@@ -50,6 +56,10 @@ func TestMCPSupervisorExecution(t *testing.T) {
 				[3]string{"delegate", "spawn_agent", `{"task":"launch another agent"}`},
 				[3]string{"open", "open_conversation", `{"mode":"build","send":true,"message":"launch another conversation"}`},
 				bash("merge", merge), bash("publish", publish), bash("build", build))
+		case "scope fixture reads":
+			return toolCalls(
+				[3]string{"regular", "read_file", `{"path":"regular.txt"}`},
+				[3]string{"protected", "read_file", `{"path":".env"}`})
 		case "propose plan":
 			return toolCalls([3]string{"plan", "exit_plan_mode", `{"plan":"Build and test the project."}`})
 		case "check revocation during approval":
@@ -202,6 +212,32 @@ func TestMCPSupervisorExecution(t *testing.T) {
 	transcript := supervisor.ok("assistant_read", readArgs)
 	if strings.Contains(transcript, "OTHER PROJECT SECRET") || !strings.Contains(transcript, "Tool unavailable in this MCP conversation.") {
 		t.Fatal(transcript)
+	}
+
+	for _, mode := range []string{"analysis", "build"} {
+		t.Run(mode+" protected read", func(t *testing.T) {
+			read := start(mode, "scope fixture reads")
+			u := ws.waitUpdate(read.Chat, func(u map[string]any) bool {
+				ap, _ := u["approval"].(map[string]any)
+				return ap["kind"] == "tool" && ap["tool"] == "read_file" && ap["path"] == ".env"
+			})
+			wait(read, "waiting_user")
+			ap := u["approval"].(map[string]any)
+			ws.call("assistant.approve", map[string]any{"id": read.Chat, "approval": ap["id"], "allow": false})
+			wait(read, "completed")
+			chat := ws.call("assistant.open", map[string]any{"id": read.Chat})["result"].(map[string]any)["chat"].(map[string]any)
+			results := map[string]map[string]any{}
+			for _, row := range chat["messages"].([]any) {
+				m := row.(map[string]any)
+				if id, ok := m["tool_call_id"].(string); ok {
+					results[id] = m
+				}
+			}
+			if results["regular"]["status"] != "ok" || results["protected"]["status"] != "denied" ||
+				strings.Contains(supervisor.ok("assistant_read", args(read)), protectedFixture) {
+				t.Fatalf("scoped read statuses: regular %v, protected %v", results["regular"]["status"], results["protected"]["status"])
+			}
+		})
 	}
 
 	revoked := start("build", "check revocation during approval")

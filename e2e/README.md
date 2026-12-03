@@ -54,7 +54,7 @@ flowchart LR
 - `keeper`: A terminal and a local Assistant turn survive a pod restart. A Supervisor delegation resumes in the IDE with a new turn in the same conversation. The owning credential can read the result.
 - `keyboard`: Keyboard navigation: one shortcut per tool, Escape back to the editor, arrows inside toolbars and tab bars (one Tab stop per bar)
 - `lan`: LAN (#50): the pods of one account reach each other on the local network with no relay
-- `llm` [ai]: Assistant: server setup, model list, streamed answer with tool calls (read, language server, confirmed edit)
+- `llm` [ai]: Assistant model setup, streamed tool calls, file changes and approval cards. Set `E2E_LLM_GUARDS_ONLY=1` to run the approval cases without installing the language pack or restarting the test pod.
 - `lsp` [languages]: Code navigation with gopls through the official pack lang-go (`installOfficial`), its server confined (skipped when gopls is not installed)
 - `langpack` [languages]: A language pack (#145): a fixture pack for a toy language installed as official, its server (`fixtures/toy-lsp`, built on the PATH of the pod) and a folder it is granted: the pack's grammar highlights a `.toy` file, its confined server gives diagnostics (Problems) and completion (a word of the granted folder), and neither reads the pod's key nor writes the project
 - `langpacks` [languages]: The official packs lang-php, lang-python and lang-typescript (#149; their release archives, or `E2E_PLUGIN_LANG_PHP`…): the grammars of PHP, Python, TypeScript and JavaScript, and each server found on the PATH of the pod (intelephense or phpactor, pyright, basedpyright or pylsp, typescript-language-server) running confined, its diagnostics in Problems; a server not installed is skipped.

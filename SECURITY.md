@@ -10,7 +10,8 @@ The pod runs with the rights of the user who starts it: it reads and writes file
 - To reach the pod from other devices, prefer `tailscale serve` (`scripts/install.sh --tailscale`): the pod still listens on the loopback only, Tailscale brings HTTPS and limits access to the devices of your tailnet, and the token is still required.
 - With `-allow-remote`, the token is the only protection and traffic is plain HTTP: use it on a trusted network only, or behind a reverse proxy with TLS.
 - Database and model server passwords never reach the page; remembered passwords are stored in `~/.web-ide/secrets.json` (mode 0600, not encrypted).
-- The assistant runs shell commands without confirmation in Build mode. Only connect it to model servers you trust.
+- In Build mode, the assistant can run shell commands without confirmation. The shell guard asks about inline interpreter code, sensitive Git and publication commands, privileged container operations and references to known secret paths. It checks the command text. Approved commands and freely allowed scripts run with the pod user's rights. Connect the assistant only to model servers you trust.
+- The assistant asks before file and language server tools access known secret paths such as `~/.ssh`, `~/.web-ide` and `.env`. An edit outside the project and the scratch folder requires approval for that edit.
 
 ## Reporting a vulnerability
 

@@ -90,8 +90,33 @@ func (s *A) dispatchTool(r *assistantRun, ref *runtimeRef, entry toolEntry, call
 	if !allowed || entry.id.owner != "" && (dev || execution || analysis) {
 		return assistant.ToolResult{Content: "Tool unavailable in this MCP conversation.", Status: "denied", Summary: assistant.T("not allowed", nil).Raw()}
 	}
-	if analysis {
-		res, err := s.mcpAnalysisFile(ref.rt, name, a)
+	root := ref.rt.Root
+	approvedSecret := false
+	askSecret := func(p string) error {
+		if !approvedSecret {
+			approvedSecret = s.confirmTool(r, root, call, tainted, p)
+			if !approvedSecret {
+				return errSecretRefused
+			}
+		}
+		return nil
+	}
+	checkSecret := func(p string) error {
+		if !approvedSecret && assistant.SecretArgument(root, p) {
+			if execution && engine.WriteTools[name] {
+				if _, err := s.mcpFilePath(ref.rt, assistant.AbsPath(root, p), true); err != nil {
+					return err
+				}
+			}
+			return askSecret(p)
+		}
+		return nil
+	}
+	if analysis || execution && (name == "list_dir" || name == "read_file") {
+		res, err := s.mcpProjectFile(ref.rt, name, a, execution, askSecret)
+		if errors.Is(err, errSecretRefused) {
+			return secretRefused()
+		}
 		if err != nil {
 			return fail(r, err)
 		}
@@ -99,12 +124,6 @@ func (s *A) dispatchTool(r *assistantRun, ref *runtimeRef, entry toolEntry, call
 	}
 	if execution {
 		switch name {
-		case "list_dir", "read_file":
-			res, err := s.mcpProjectFile(ref.rt, name, assistant.AbsPath(ref.rt.Root, a.Str("path")), a, true)
-			if err != nil {
-				return fail(r, err)
-			}
-			return res
 		case "bash":
 			if _, err := s.mcpFilePath(ref.rt, assistant.AbsPath(ref.rt.Root, a.Str("cwd")), true); err != nil {
 				return fail(r, err)
@@ -124,7 +143,7 @@ func (s *A) dispatchTool(r *assistantRun, ref *runtimeRef, entry toolEntry, call
 		return res
 	}
 	if engine.KanbanTools[name] {
-		if tainted && !kanbanReads(name, a) && !s.confirmTool(r, ref.rt.Root, call) {
+		if tainted && !kanbanReads(name, a) && !s.confirmTool(r, ref.rt.Root, call, true, "") {
 			return toolRefused()
 		}
 		return s.kanbanTool(r, name, a, mode)
@@ -133,7 +152,7 @@ func (s *A) dispatchTool(r *assistantRun, ref *runtimeRef, entry toolEntry, call
 		return fail(r, err)
 	}
 	if entry.id.owner != "" {
-		if tainted && !entry.plugin.ReadOnly && !s.confirmTool(r, ref.rt.Root, call) {
+		if tainted && !entry.plugin.ReadOnly && !s.confirmTool(r, ref.rt.Root, call, true, "") {
 			return toolRefused()
 		}
 		res, err := entry.plugin.Run(r.ctx, ref.rt, []byte(orEmpty(call.Function.Arguments)), r.lang, options)
@@ -142,7 +161,6 @@ func (s *A) dispatchTool(r *assistantRun, ref *runtimeRef, entry toolEntry, call
 		}
 		return res
 	}
-	root := ref.rt.Root
 	which := map[string]string{engine.Plan: "Plan", engine.Briefing: "Briefing", engine.Orchestrator: "Orchestrator"}[mode]
 	// Out of Build mode, files change only in the scratch folder.
 	if mode != engine.Build && engine.WriteTools[name] && !assistant.InZone(assistant.AbsPath(root, a.Str("path")), assistant.Scratch) {
@@ -186,6 +204,28 @@ func (s *A) dispatchTool(r *assistantRun, ref *runtimeRef, entry toolEntry, call
 	if name == "console_input" && tainted && !s.confirm(r, root, engine.Approval{Call: call, Kind: "command", Command: a.Str("text"), Tainted: true}) {
 		return assistant.ToolResult{Content: "The user refused this input (web content is in this conversation: every command asks the user).", Summary: assistant.T("command refused", nil).Raw(), Status: "denied"}
 	}
+	var target string
+	switch name {
+	case "read_file", "list_dir", "edit_file", "write_file", "lsp_symbols", "lsp_workspace_symbols", "lsp_definition", "lsp_references", "lsp_hover", "lsp_diagnostics":
+		target = a.Str("path")
+		if name == "lsp_workspace_symbols" && target == "" {
+			target = options.ActiveFile
+		}
+	case "find_files":
+		target = a.Str("pattern")
+		if assistant.HoldsSecret(root) && askSecret(root) != nil {
+			return secretRefused()
+		}
+	}
+	if name == "list_dir" && target == "" {
+		target = root
+	}
+	if err := checkSecret(target); err != nil {
+		if errors.Is(err, errSecretRefused) {
+			return secretRefused()
+		}
+		return fail(r, err)
+	}
 	var res assistant.ToolResult
 	switch name {
 	case "web_search":
@@ -195,17 +235,17 @@ func (s *A) dispatchTool(r *assistantRun, ref *runtimeRef, entry toolEntry, call
 	case "list_dir":
 		res, err = listDir(ref.rt, a.Str("path"))
 	case "find_files":
-		res, err = findFiles(r.ctx, ref.rt, a.Str("pattern"))
+		res, err = findFiles(r.ctx, ref.rt, a.Str("pattern"), checkSecret)
 	case "read_file":
 		res, err = readFileTool(ref.rt, a.Str("path"), a.Num("start_line"), a.Num("end_line"))
 	case "search_text":
-		res, err = s.searchText(r.ctx, ref.rt, a.Str("query"), a.Bool("regex", false), a.Str("include"))
+		res, err = s.searchText(r.ctx, ref.rt, a.Str("query"), a.Bool("regex", false), a.Str("include"), checkSecret, askSecret)
 	case "edit_file":
 		res, err = s.editFile(r, ref.rt, call, a)
 	case "write_file":
 		res, err = s.writeFile(r, ref.rt, call, a)
 	case "lsp_symbols", "lsp_workspace_symbols", "lsp_definition", "lsp_references", "lsp_hover", "lsp_diagnostics":
-		res, err = s.lspTool(r, ref.rt, name, a)
+		res, err = s.lspTool(r, ref.rt, name, a, checkSecret)
 	case "load_skill":
 		res, err = s.loadSkill(ref.rt, a.Str("name"))
 	case "read_skill_file":
@@ -276,6 +316,9 @@ func (s *A) dispatchTool(r *assistantRun, ref *runtimeRef, entry toolEntry, call
 		err = assistant.Usagef("unknown tool: %s", name)
 	}
 	if err != nil {
+		if errors.Is(err, errSecretRefused) {
+			return secretRefused()
+		}
 		return fail(r, err)
 	}
 	if !dev && !execution {
@@ -309,18 +352,17 @@ func (s *A) toolProgress(r *assistantRun, callID string) func(string) {
 }
 
 // confirm asks the user before a file change or a command; false when refused or stopped.
-// Changes in the project or the scratch folder apply without asking; "Apply without asking"
-// covers the others; commands always ask. With web content in the conversation, a change out
-// of the scratch folder asks, "Apply without asking" or not.
+// Changes in the project or the scratch folder apply without asking. With web content in
+// the conversation, only changes in the scratch folder apply without asking.
 func (s *A) confirm(r *assistantRun, root string, req engine.Approval) bool {
 	r.mu.Lock()
 	if req.Kind == "edit" {
 		req.Tainted = len(r.chat.Tainted) > 0
-		free := opt(r.chat).AutoApply || assistant.InZone(req.Path, root, assistant.Scratch)
+		dirs := []string{root, assistant.Scratch}
 		if req.Tainted {
-			free = assistant.InZone(req.Path, assistant.Scratch)
+			dirs = []string{assistant.Scratch}
 		}
-		if free {
+		if assistant.InZone(req.Path, dirs...) && assistant.ResolvedInZone(req.Path, dirs...) {
 			r.mu.Unlock()
 			return true
 		}
@@ -349,9 +391,8 @@ func (s *A) confirm(r *assistantRun, root string, req engine.Approval) bool {
 	return allowed && r.ctx.Err() == nil && r.checkDelegationGrant()
 }
 
-// confirmTool asks the user before a tool of a plugin or of the kanban that may change
-// something, in a conversation holding web content.
-func (s *A) confirmTool(r *assistantRun, root string, call engine.ToolCall) bool {
+// confirmTool asks the user before a sensitive tool call.
+func (s *A) confirmTool(r *assistantRun, root string, call engine.ToolCall, tainted bool, secretPath string) bool {
 	args := orEmpty(call.Function.Arguments)
 	var v any
 	if json.Unmarshal([]byte(args), &v) == nil {
@@ -359,7 +400,13 @@ func (s *A) confirmTool(r *assistantRun, root string, call engine.ToolCall) bool
 			args = string(b)
 		}
 	}
-	return s.confirm(r, root, engine.Approval{Call: call, Kind: "tool", Tool: call.Function.Name, Command: assistant.Cut(args, 4000), Tainted: true})
+	return s.confirm(r, root, engine.Approval{Call: call, Kind: "tool", Tool: call.Function.Name, Command: assistant.Cut(args, 4000), Path: secretPath, Tainted: tainted})
+}
+
+var errSecretRefused = errors.New("the user refused this call to access a secret path")
+
+func secretRefused() assistant.ToolResult {
+	return assistant.ToolResult{Content: "The user refused this call to access a secret path.", Summary: assistant.T("call refused", nil).Raw(), Status: "denied"}
 }
 
 func toolRefused() assistant.ToolResult {
@@ -448,7 +495,7 @@ func globRegexp(glob string) *regexp.Regexp {
 	return regexp.MustCompile("(?i)(^|/)" + re.String() + "$")
 }
 
-func findFiles(ctx context.Context, rt *runtime.Runtime, pattern string) (assistant.ToolResult, error) {
+func findFiles(ctx context.Context, rt *runtime.Runtime, pattern string, checkSecret func(string) error) (assistant.ToolResult, error) {
 	files, err := rt.Files(ctx)
 	if err != nil {
 		return assistant.ToolResult{}, err
@@ -473,6 +520,11 @@ func findFiles(ctx context.Context, rt *runtime.Runtime, pattern string) (assist
 	shown := list
 	if len(shown) > 200 {
 		shown = shown[:200]
+	}
+	for _, f := range shown {
+		if err := checkSecret(f); err != nil {
+			return assistant.ToolResult{}, err
+		}
 	}
 	text := strings.Join(shown, "\n")
 	if text == "" {
@@ -536,7 +588,7 @@ func formatAssistantFile(rel, content string, start, end int) assistant.ToolResu
 	return assistant.OK(out, assistant.T("{path}: lines {from}-{to} of {total}", map[string]any{"path": rel, "from": from, "to": to, "total": len(lines)}))
 }
 
-func (s *A) searchText(ctx context.Context, rt *runtime.Runtime, query string, regex bool, include string) (assistant.ToolResult, error) {
+func (s *A) searchText(ctx context.Context, rt *runtime.Runtime, query string, regex bool, include string, checkSecret, askSecret func(string) error) (assistant.ToolResult, error) {
 	if query == "" {
 		return assistant.ToolResult{}, assistant.Usagef("query is missing")
 	}
@@ -546,7 +598,24 @@ func (s *A) searchText(ctx context.Context, rt *runtime.Runtime, query string, r
 	if !ok {
 		return assistant.ToolResult{}, i18n.Errorf("the %s plugin is disabled on this project", "Search")
 	}
-	res, err := sr.Grep(ctx, rt, caps.SearchOptions{Query: query, Regex: regex, Include: include, Max: 200})
+	for glob := range strings.SplitSeq(include, ",") {
+		glob = strings.TrimSpace(glob)
+		if err := checkSecret(glob); err != nil {
+			return assistant.ToolResult{}, err
+		}
+		// Remote grep can read .env anywhere under the project and has no per-file callback.
+		if match, _ := path.Match(glob, ".env"); !rt.Local && (match || strings.TrimSpace(include) == "") {
+			if err := askSecret(rt.Root); err != nil {
+				return assistant.ToolResult{}, err
+			}
+		}
+	}
+	if assistant.Secret(rt.Root) || !rt.Local && assistant.HoldsSecret(rt.Root) {
+		if err := askSecret(rt.Root); err != nil {
+			return assistant.ToolResult{}, err
+		}
+	}
+	res, err := sr.Grep(ctx, rt, caps.SearchOptions{Query: query, Regex: regex, Include: include, Max: 200, BeforeRead: checkSecret})
 	if err != nil {
 		return assistant.ToolResult{}, err
 	}

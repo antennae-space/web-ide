@@ -450,7 +450,6 @@ export interface Approval {
 export const [approval, setApproval] = createSignal<Approval | null>(null)
 
 export const [prefs, setPrefs] = createStore({
-  autoApply: false,
   think: true,
   /** Reasoning effort: auto lets the assistant choose at each step; effortTool lets the model change it. */
   effort: 'auto' as 'auto' | Effort,

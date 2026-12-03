@@ -632,8 +632,6 @@ func (s *A) registerAssistant() {
 			ID       string `json:"id"`
 			Approval string `json:"approval"`
 			Allow    bool   `json:"allow"`
-			// Always: apply the next file changes of this conversation without asking.
-			Always bool `json:"always"`
 		}](p)
 		if err != nil {
 			return nil, err
@@ -646,11 +644,6 @@ func (s *A) registerAssistant() {
 		defer r.mu.Unlock()
 		if r.chat.Approval == nil || r.chat.Approval.ID != a.Approval || r.approve == nil {
 			return nil, i18n.New("nothing is waiting for an answer")
-		}
-		if a.Always {
-			o := opt(r.chat)
-			o.AutoApply = true
-			r.chat.Options = &o
 		}
 		select {
 		case r.approve <- a.Allow:
