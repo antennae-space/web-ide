@@ -65,6 +65,17 @@ func TestPluginGitDirs(t *testing.T) {
 	if r, err := s.pluginWorktree(context.Background(), rt, e, "worktree.register", json.RawMessage(`{"owner":7,"title":"#7","path":".ide/worktrees/7-x"}`)); err != nil || r.(map[string]any)["project"] != id+"-t7" {
 		t.Fatalf("registered: %v %v", r, err)
 	}
+	for _, args := range []string{
+		`{"owner":8,"title":"#8","path":".ide/worktrees/7-x","strict":true}`,
+		`{"owner":7,"title":"#7","path":".ide/worktrees/7-other","strict":true}`,
+	} {
+		if _, err := s.pluginWorktree(context.Background(), rt, e, "worktree.register", json.RawMessage(args)); err == nil || !strings.Contains(err.Error(), "conflicts with a registered project") {
+			t.Fatalf("registration conflict: %s: %v", args, err)
+		}
+	}
+	if r, err := s.pluginWorktree(context.Background(), rt, e, "worktree.register", json.RawMessage(`{"owner":7,"title":"#7","path":".ide/worktrees/7-x","strict":true}`)); err != nil || r.(map[string]any)["project"] != id+"-t7" {
+		t.Fatalf("reused: %v %v", r, err)
+	}
 	if _, err := s.pluginWorktree(context.Background(), rt, e, "worktree.unregister", json.RawMessage(`{"owner":7}`)); err != nil {
 		t.Fatal(err)
 	}

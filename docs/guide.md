@@ -139,7 +139,9 @@ Sign in once per browser profile and host. A sign-in on `127.0.0.1` is separate 
 
 The six tools of the **Supervisor** profile run the same development path as the *Dev session* button of the Kanban, so the session appears in the *Agents* tool with its tab, its thread and its statistics. `agent_providers` lists the agents the pod can run and the models and effort values observed in this project. Each observation names its model and the ACP configuration option that supplied the values. `agent_start` takes a ticket number, a provider ID, an optional model, an optional `effort` and a message. It answers the session id at once, while the agent initializes. Its first prompt is the ticket's briefing, then your message.
 
-The ticket must already have its worktree: you or a Developer prepare it first. The grant must cover the main project and its worktrees, `cwd` must be that worktree, and the ticket must be the step to develop of its lineage. The pod applies the model first and checks the effort values announced for that model. Use a value ID shown by `agent_providers`. Omit `effort` to use the provider's default behavior.
+Use `kanban_prepare_worktree` from the official Kanban plugin to prepare a planned ticket. Pass the ticket number as `id` and an absolute `cwd` in the local project. The tool returns the worktree's absolute `cwd`, its branch, the ticket's state and the registered project ID. It skips saved setup and leaves session launch to a separate call.
+
+Pass the returned `cwd` to `agent_start`. The ticket needs its worktree, which `kanban_prepare_worktree` prepares, or a user or a Developer prepares first. The grant must cover the main project and its worktrees, `cwd` must be that worktree, and the ticket must be the step to develop of its lineage. The pod applies the model first and checks the effort values announced for that model. Use a value ID shown by `agent_providers`. Omit `effort` to use the provider's default behavior.
 
 ```json
 {"cwd":"/work/project/.ide/worktrees/42-export","id":42,"provider":"claude","model":"sonnet","effort":"medium"}

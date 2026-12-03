@@ -156,16 +156,17 @@ func (s *Server) pluginGit(ctx context.Context, rt *runtime.Runtime, e plugins.E
 }
 
 // pluginWorktree runs the core calls of the worktree projects (grant worktrees):
-// worktree.register {owner, title, path} → {project}, worktree.unregister {owner},
+// worktree.register {owner, title, path, strict?} → {project}, worktree.unregister {owner},
 // worktree.setup {path} → {output, ok}, ide.keepOut {}.
 func (s *Server) pluginWorktree(ctx context.Context, rt *runtime.Runtime, e plugins.External, method string, params json.RawMessage) (any, error) {
 	if !slices.Contains(e.Grants, "worktrees") {
 		return nil, i18n.Errorf("%s is not granted to %s", "worktrees", e.Manifest.Name)
 	}
 	a, err := bind[struct {
-		Owner int64  `json:"owner"`
-		Title string `json:"title"`
-		Path  string `json:"path"`
+		Owner  int64  `json:"owner"`
+		Title  string `json:"title"`
+		Path   string `json:"path"`
+		Strict bool   `json:"strict"`
 	}](params)
 	if err != nil {
 		return nil, err
@@ -191,7 +192,7 @@ func (s *Server) pluginWorktree(ctx context.Context, rt *runtime.Runtime, e plug
 		if a.Owner <= 0 {
 			return nil, i18n.New("worktree.register: owner, the number of its ticket")
 		}
-		v, err := s.Projects.PutChild(root, a.Owner, a.Title, dir)
+		v, err := s.Projects.RegisterChild(root, a.Owner, a.Title, dir, a.Strict)
 		if err != nil {
 			return nil, err
 		}
