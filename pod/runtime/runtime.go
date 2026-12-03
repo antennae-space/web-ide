@@ -4,11 +4,14 @@
 package runtime
 
 import (
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"log"
+	"os"
 	"path"
+	"path/filepath"
 	"sync"
 	"time"
 
@@ -303,6 +306,49 @@ func (r *Runtime) Read(p string) (*FileContent, error) {
 // Write saves a file. The other windows receive the new version as a remote change
 // (a clean merge since their buffers are already in sync).
 func (r *Runtime) Write(p, content string, f Format, client string) (int, error) {
+	return r.write(p, content, f, client, r.FS.Write)
+}
+
+// WriteRooted saves a local file through the given project root and publishes the change
+// through the same path as an editor save. Replace the file to avoid writing through hard links.
+func (r *Runtime) WriteRooted(root *os.Root, p, content string, f Format) (int, error) {
+	return r.write(p, content, f, "", func(p string, data []byte) error {
+		rel, err := filepath.Rel(root.Name(), p)
+		if err != nil {
+			return err
+		}
+		mode := os.FileMode(0o644)
+		if info, err := root.Lstat(rel); err == nil {
+			if !info.Mode().IsRegular() {
+				return i18n.New("file outside the project: read-only")
+			}
+			mode = info.Mode().Perm()
+		} else if !os.IsNotExist(err) {
+			return err
+		}
+		dir := filepath.Dir(rel)
+		if err := root.MkdirAll(dir, 0o755); err != nil {
+			return err
+		}
+		tmp := filepath.Join(dir, ".assistant-"+rand.Text())
+		file, err := root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
+		if err != nil {
+			return err
+		}
+		defer root.Remove(tmp)
+		_, writeErr := file.Write(data)
+		closeErr := file.Close()
+		if writeErr != nil {
+			return writeErr
+		}
+		if closeErr != nil {
+			return closeErr
+		}
+		return root.Rename(tmp, rel)
+	})
+}
+
+func (r *Runtime) write(p, content string, f Format, client string, write func(string, []byte) error) (int, error) {
 	if !fsx.Within(r.Root, p) {
 		return 0, i18n.New("file outside the project: read-only")
 	}
@@ -310,7 +356,7 @@ func (r *Runtime) Write(p, content string, f Format, client string) (int, error)
 	if err != nil {
 		return 0, err
 	}
-	if err := r.FS.Write(p, data); err != nil {
+	if err := write(p, data); err != nil {
 		return 0, err
 	}
 	h := sha256.Sum256(data)

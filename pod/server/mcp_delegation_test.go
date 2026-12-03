@@ -243,6 +243,20 @@ func TestMCPACPDelegation(t *testing.T) {
 		denied(manual, tool, map[string]any{"cwd": dir, "chat": "missing"}, "unavailable")
 	}
 	bad := map[string]any{"cwd": dir, "message": "fixture"}
+	for _, mode := range []string{"briefing", "build", "orchestrator"} {
+		denied(owner, "assistant_start", map[string]any{
+			"cwd": dir, "mode": mode, "message": "fixture", "profile": "supervisor", "acpParent": "",
+		}, "requires analysis mode")
+	}
+	for _, raw := range owner.rpc("tools/list", nil)["tools"].([]any) {
+		tool := raw.(map[string]any)
+		if tool["name"] == "assistant_start" {
+			modes := tool["inputSchema"].(map[string]any)["properties"].(map[string]any)["mode"].(map[string]any)["enum"].([]any)
+			if !slices.Equal(modes, []any{"analysis", "plan"}) {
+				t.Fatalf("managed ACP modes %v", modes)
+			}
+		}
+	}
 	denied(owner, "assistant_start", bad, "Configure a server and model for sub-agents")
 	ws.call("project.open", map[string]any{"id": rootID})
 	server := "delegate-model"

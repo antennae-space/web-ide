@@ -143,6 +143,7 @@ func (s *Server) mcpCall(ctx context.Context, identity mcpIdentity, m mcpMessage
 		seen := map[string]bool{}
 		for _, t := range s.mcpTargets() {
 			if !seen[t.name] && s.allowsMCPTool(identity, t) {
+				t = assistantStartDiscovery(identity, t)
 				tools = append(tools, map[string]any{"name": t.name, "description": t.description, "inputSchema": t.schema()})
 			}
 			seen[t.name] = true
@@ -239,7 +240,12 @@ func (s *Server) mcpInstructions(identity mcpIdentity) string {
 		text = "You have the Supervisor profile. Use tools/list to find the allowed operations. Pass an absolute cwd inside a granted project."
 	}
 	if identity.Assistant && (identity.acpSession != "" || identity.Profile == mcpSupervisor) {
-		text += "\nUse assistant_start for read-only analysis in this project. Use assistant_wait with the returned chat and turn IDs. The user can answer questions in the IDE. Use assistant_stop to stop the delegated task."
+		if identity.acpSession == "" {
+			text += "\nOmit mode in assistant_start for read-only analysis, or choose briefing, plan, build or orchestrator explicitly. The project grant applies to the turn. Shell commands require IDE approval."
+		} else {
+			text += "\nUse assistant_start for read-only analysis in this project."
+		}
+		text += " Use assistant_wait with the returned chat and turn IDs. The user can answer questions in the IDE. Use assistant_stop to stop the turn."
 	}
 	links := s.resourceScope()
 	text += "\nLink to files with the browser machine's local gateway: [path:line](" + links.LocalURL + "/open?path=<URL-encoded absolute path>&line=<line>). Use the resource URLs the tools return."

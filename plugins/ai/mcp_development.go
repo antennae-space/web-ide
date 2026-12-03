@@ -7,7 +7,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"antennae.space/ide/lib/i18n"
 	"antennae.space/ide/plugins/ai/engine"
@@ -43,6 +42,18 @@ func mcpAssistantToolAllowed(c *engine.Chat, name string) bool {
 	switch {
 	case c.MCPDevelopment:
 		return mcpDevelopmentTool(name)
+	case c.SupervisorExecution():
+		switch name {
+		case "list_dir", "read_file", "bash", "ask_user", "kanban_get":
+			return true
+		case "edit_file", "write_file":
+			return c.Mode == engine.Build
+		case "exit_plan_mode":
+			return c.Mode == engine.Plan
+		case "list_conversations", "action_card":
+			return c.Mode == engine.Orchestrator
+		}
+		return false
 	case c.Delegation != nil:
 		return mcpAnalysisTool(name)
 	case c.MCPProject != "":
@@ -74,23 +85,34 @@ func mcpScopedDefs(c *engine.Chat, defs []json.RawMessage) []json.RawMessage {
 // leave the worktree. The registered project check also excludes nested projects.
 func (s *A) mcpAnalysisFile(rt *runtime.Runtime, name string, a assistant.Args) (assistant.ToolResult, error) {
 	path := assistant.AbsPath(rt.Root, a.Str("path"))
+	return s.mcpProjectFile(rt, name, path, a, false)
+}
+
+func (s *A) mcpFilePath(rt *runtime.Runtime, path string, execution bool) (string, error) {
 	if err := checkMCPWorktreePath(rt.Root, path); err != nil {
-		return assistant.ToolResult{}, err
+		return "", err
 	}
-	rel, _ := filepath.Rel(rt.Root, path)
 	p, ok := s.Projects.At(path)
-	data := s.Store.Dir()
-	worktrees := filepath.Join(rt.Root, ".ide", "worktrees")
-	if !ok || p.ID != rt.P.ID || fsx.Within(data, path) || fsx.Within(worktrees, path) ||
-		rel == ".git" || strings.HasPrefix(rel, ".git"+string(filepath.Separator)) {
-		return assistant.ToolResult{}, i18n.New("the path is outside the Assistant delegation")
+	rel, _ := filepath.Rel(rt.Root, path)
+	if !ok || p.ID != rt.P.ID || fsx.Within(s.Store.Dir(), path) ||
+		fsx.Within(filepath.Join(rt.Root, ".ide", "worktrees"), path) || fsx.Within(".git", rel) ||
+		execution && fsx.Within(".ide", rel) {
+		return "", i18n.New("the path is outside the Assistant delegation")
 	}
-	dir, err := os.OpenRoot(rt.Root)
+	return rel, nil
+}
+
+func (s *A) mcpProjectFile(rt *runtime.Runtime, name, path string, a assistant.Args, execution bool) (assistant.ToolResult, error) {
+	rel, err := s.mcpFilePath(rt, path, execution)
 	if err != nil {
 		return assistant.ToolResult{}, err
 	}
-	defer dir.Close()
 	if name == "list_dir" {
+		dir, err := os.OpenRoot(rt.Root)
+		if err != nil {
+			return assistant.ToolResult{}, err
+		}
+		defer dir.Close()
 		entries, err := fs.ReadDir(dir.FS(), rel)
 		if err != nil {
 			return assistant.ToolResult{}, err
@@ -99,8 +121,9 @@ func (s *A) mcpAnalysisFile(rt *runtime.Runtime, name string, a assistant.Args) 
 		for _, entry := range entries {
 			child := filepath.Join(path, entry.Name())
 			p, ok := s.Projects.At(child)
-			if !ok || p.ID != rt.P.ID || entry.Name() == ".git" || fsx.Within(data, child) || fsx.Within(worktrees, child) ||
-				!entry.IsDir() && !entry.Type().IsRegular() {
+			if !ok || p.ID != rt.P.ID || entry.Name() == ".git" ||
+				fsx.Within(s.Store.Dir(), child) || fsx.Within(filepath.Join(rt.Root, ".ide", "worktrees"), child) ||
+				execution && entry.Name() == ".ide" || !entry.IsDir() && !entry.Type().IsRegular() {
 				continue
 			}
 			if info, err := entry.Info(); err == nil {
@@ -112,25 +135,38 @@ func (s *A) mcpAnalysisFile(rt *runtime.Runtime, name string, a assistant.Args) 
 	if a.Str("path") == "" {
 		return assistant.ToolResult{}, assistant.Usagef("path is missing")
 	}
-	f, err := dir.Open(rel)
+	fc, err := mcpReadText(rt.Root, rel)
 	if err != nil {
 		return assistant.ToolResult{}, err
+	}
+	return formatAssistantFile(rel, fc.Content, a.Num("start_line"), a.Num("end_line")), nil
+}
+
+func mcpReadText(root, rel string) (*runtime.FileContent, error) {
+	dir, err := os.OpenRoot(root)
+	if err != nil {
+		return nil, err
+	}
+	defer dir.Close()
+	f, err := dir.Open(rel)
+	if err != nil {
+		return nil, err
 	}
 	defer f.Close()
 	info, err := f.Stat()
 	const maxRead = 10 << 20
 	if err != nil || !info.Mode().IsRegular() || info.Size() > maxRead {
-		return assistant.ToolResult{}, i18n.New("the path must be a regular text file in the worktree")
+		return nil, i18n.New("the path must be a regular text file in the worktree")
 	}
 	raw, err := io.ReadAll(io.LimitReader(f, maxRead+1))
 	if err != nil {
-		return assistant.ToolResult{}, err
+		return nil, err
 	}
-	content, _, ok := runtime.DecodeText(raw)
+	content, format, ok := runtime.DecodeText(raw)
 	if !ok || len(raw) > maxRead {
-		return assistant.ToolResult{}, i18n.New("the path must be a regular text file in the worktree")
+		return nil, i18n.New("the path must be a regular text file in the worktree")
 	}
-	return formatAssistantFile(rel, content, a.Num("start_line"), a.Num("end_line")), nil
+	return &runtime.FileContent{Content: content, Format: format}, nil
 }
 
 func checkMCPDevelopmentTool(rt *runtime.Runtime, ticket *engine.TicketLink, name string, a assistant.Args) error {

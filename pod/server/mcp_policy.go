@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -133,6 +134,26 @@ func (s *Server) allowsMCPTool(i mcpIdentity, t mcpTarget) bool {
 	// Additional plugin tools are opt-in. The operator trusts the code of those
 	// tools with Developer access to the project family.
 	return developer && slices.Contains(i.PluginTools[t.plugin], t.name)
+}
+
+func assistantStartDiscovery(i mcpIdentity, t mcpTarget) mcpTarget {
+	if t.kind != mcpPlugin || t.plugin != "ai" || t.name != "assistant_start" {
+		return t
+	}
+	mode := t.props["mode"].(map[string]any)
+	switch {
+	case i.acpSession != "":
+		t.description += " Starts read-only analysis on a configured sub-agent model and returns chat and turn ids."
+		mode = plugins.Enum("Read-only analysis (default) or its plan alias", "analysis", "plan")
+	case i.Profile == mcpSupervisor:
+		t.description += " Defaults to read-only analysis on a configured sub-agent model. Select an Assistant mode explicitly to use project tools. Shell commands require IDE approval. Returns chat and turn ids."
+		mode = plugins.Enum("Read-only analysis by default, or an explicit Assistant mode", append([]string{"analysis"}, mode["enum"].([]string)...)...)
+	default:
+		t.description += " Defaults to Build with scoped conversation tools. Returns the conversation id."
+	}
+	t.props = maps.Clone(t.props)
+	t.props["mode"] = mode
+	return t
 }
 
 func (s *Server) authorizeMCPCall(ctx context.Context, i mcpIdentity, t mcpTarget, raw json.RawMessage) (context.Context, json.RawMessage, error) {

@@ -1,5 +1,6 @@
 {
   "byte_offset must point to a UTF-8 boundary in the transcript window": "byte_offset debe señalar un límite de carácter UTF-8 en la ventana de la transcripción",
+  "the plan is waiting for the user": "El plan está pendiente de la respuesta del usuario",
   "conversation is unavailable to this MCP credential": "La conversación no está disponible para esta credencial MCP",
   "Configure a server and model for sub-agents in Assistant settings": "Configura un servidor y un modelo para los subagentes en los ajustes del asistente",
   "this model is not configured for Assistant delegation": "Este modelo no está configurado para las delegaciones del asistente",

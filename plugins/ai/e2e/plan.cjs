@@ -5,7 +5,7 @@
 const fs = require('fs')
 const http = require('http')
 const path = require('path')
-const { run, openProject, assert, WS, OUT, dropNotes } = require('../../../e2e/common.cjs')
+const { run, openProject, assert, WS, OUT, dropNotes, mcp, mcpToken } = require('../../../e2e/common.cjs')
 
 const SCRATCH = path.join(WS, '..', 'scratch') // WEBIDE_SCRATCH of run.sh
 const requests = []
@@ -40,6 +40,10 @@ const fake = http.createServer(async (req, res) => {
   // After the compaction asked by the model, its user message is in the summary.
   if (last.role === 'tool' && last.tool_call_id === 'c1') return sse(res, { content: 'Plan carried out.' }), end(res)
   const ask = text(lastUser ?? { content: '' })
+  if (ask === 'Supervisor build fixture' && last.role === 'user') {
+    sse(res, { tool_calls: calls([['supervisor-build', 'bash', { command: 'printf approved > supervisor-build.txt' }]]) })
+    return end(res, 'tool_calls')
+  }
   const tools = msgs.filter((m) => m.role === 'tool')
   if (ask.startsWith('Plan the')) {
     if (last.role === 'user')
@@ -132,6 +136,22 @@ run(async ({ page }) => {
     await page.click('.ai-compacted-toggle')
     assert((await page.textContent('[data-testid=ai-plan]')).includes('carried out'), 'plan marked carried out (in the compacted messages)')
     await page.screenshot({ path: OUT + '/plan-done.png' })
+
+    // The Supervisor uses the same approval card as a turn started in the browser.
+    const supervisor = mcpToken('observer')
+    const response = await mcp('assistant_start', { mode: 'build', message: 'Supervisor build fixture' }, supervisor)
+    assert(!response.result.isError, 'Supervisor can start Build mode')
+    const turn = JSON.parse(response.result.content[0].text)
+    const target = new URL(turn.local_url)
+    await page.goto(process.env.E2E_URL + target.pathname + target.search)
+    const approval = page.locator('[data-testid=ai-approval]:has-text("supervisor-build.txt")')
+    await approval.waitFor()
+    assert(!fs.existsSync(WS + '/demo/supervisor-build.txt'), 'Supervisor command waits for approval')
+    await approval.getByRole('button', { name: 'Run', exact: true }).click()
+    await page.waitForSelector('.ai-msg.assistant:not(.live) .md:has-text("Answer (fake-model).")')
+    const waited = await mcp('assistant_wait', { chat: turn.chat, turn: turn.turn }, supervisor)
+    assert(JSON.parse(waited.result.content[0].text).state === 'completed', 'the approved Supervisor turn completes')
+    assert(fs.readFileSync(WS + '/demo/supervisor-build.txt', 'utf8') === 'approved', 'approved command ran in the granted project')
   } finally {
     fake.close()
   }

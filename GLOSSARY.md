@@ -396,13 +396,14 @@ A function an AI calls (read a file, run a command, an MCP tool of the IDE) and 
 _Avoid_: tool
 
 **Supervisor**
-An MCP identity that manages work in granted projects and reads their state. With an Assistant grant it uses its own text conversations, inspects the delegations of its grant, and reads or steers the conversations a ticket links in its granted project or worktree.
+**Supervisor**
+An MCP identity that manages work in granted projects and reads their state. With an Assistant grant it starts its own Assistant delegations in read-only analysis or an explicit Assistant mode, uses its own text conversations, inspects the delegations of its grant, and reads or steers the conversations a ticket links in its granted project or worktree.
 
 **Developer**
 An MCP identity that uses development tools in granted projects or worktrees. The IDE gives each ACP session its own managed Developer credential for its registered project.
 
 **Assistant delegation**
-A bounded Assistant task owned by the ACP session that requests it. It has a conversation in the Assistant tool.
+A bounded Assistant task owned by the Supervisor credential or ACP session that requests it. It has a conversation in the Assistant tool.
 
 **Instructions**
 The files a project gives every AI: `AGENTS.md` at the root and in its folders.

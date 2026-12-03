@@ -30,7 +30,14 @@ func (s *A) orchestratorTool(r *assistantRun, ref *runtimeRef, name string, a as
 }
 
 func (s *A) listConversations(r *assistantRun, query string, limit int) (assistant.ToolResult, error) {
-	lines, err := s.conversationLines(r.loc, r.id, query, limit, false, nil)
+	var inspect func(string) (string, bool)
+	if supervisorExecution(r) {
+		inspect = func(id string) (string, bool) {
+			_, err := s.supervisorConversation(r, id)
+			return "", err == nil
+		}
+	}
+	lines, err := s.conversationLines(r.loc, r.id, query, limit, false, inspect)
 	if err != nil {
 		return assistant.ToolResult{}, err
 	}

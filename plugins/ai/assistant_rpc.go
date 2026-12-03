@@ -58,14 +58,21 @@ func (s *A) runProject(chat *engine.Chat, root, project string) string {
 // adoptedBy makes a conversation started from a card of an Orchestrator its sub-agent
 // (agent_adopt from the start: it announces itself as its prompt says).
 func (s *A) adoptedBy(cc chatCtx, parent string, chat *engine.Chat) error {
+	adopted := false
 	err := s.change(cc, parent, func(p *engine.Chat, _ *assistantRun) (int, error) {
 		if p.Mode != engine.Orchestrator || p.Parent != "" {
 			return -1, i18n.New("only an Orchestrator conversation adopts another one")
 		}
+		if p.SupervisorExecution() {
+			// A user can start work from the card. The resulting conversation
+			// has the user's scope and cannot report back to the MCP caller.
+			return -1, nil
+		}
 		p.Children = append(p.Children, chat.ID)
+		adopted = true
 		return -1, nil
 	})
-	if err != nil {
+	if err != nil || !adopted {
 		return err
 	}
 	chat.Parent = parent

@@ -170,11 +170,7 @@ func TestMCPSupervisorDelegation(t *testing.T) {
 	contains(read(family, rootDir), "Delegated fixture answer", "ACP parent "+parent, "turn "+turn.Turn, "state completed")
 	denied(family, "assistant_send", rootDir, "conversation is unavailable")
 
-	start := map[string]any{"cwd": dir, "mode": "build", "message": "Supervisor analysis"}
-	if got, failed := family.tool("assistant_start", start); !failed || !strings.Contains(got, "analysis mode") {
-		t.Fatalf("build: %s", got)
-	}
-	start["mode"] = "plan"
+	start := map[string]any{"cwd": dir, "mode": "analysis", "message": "Supervisor analysis"}
 	start["server"], start["model"] = "fixture", "unapproved"
 	if got, failed := family.tool("assistant_start", start); !failed || !strings.Contains(got, "not configured") {
 		t.Fatalf("unapproved model: %s", got)

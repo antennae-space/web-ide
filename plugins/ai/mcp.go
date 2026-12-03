@@ -307,6 +307,10 @@ func (s *A) reply(sc plugins.MCPScope, loc llm.ChatLocation, root, project, lang
 			return "", errMCPConversation
 		}
 		if !r.done {
+			if r.chat.SupervisorExecution() && waitsForPlan(r.chat) {
+				r.mu.Unlock()
+				return "", i18n.New("the plan is waiting for the user")
+			}
 			if r.chat.Parent != "" || r.chat.Agent != nil {
 				r.mu.Unlock()
 				return "", fmt.Errorf("MCP cannot steer a delegated conversation")
@@ -345,6 +349,9 @@ func (s *A) reply(sc plugins.MCPScope, loc llm.ChatLocation, root, project, lang
 	}
 	if chat.Parent != "" || chat.Agent != nil {
 		return "", errMCPConversation
+	}
+	if chat.SupervisorExecution() && waitsForPlan(chat) {
+		return "", i18n.New("the plan is waiting for the user")
 	}
 	if chat.Server == "" || chat.Model == "" {
 		return "", fmt.Errorf("this conversation has no model yet: the user must send its first message")

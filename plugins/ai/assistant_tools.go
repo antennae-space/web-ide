@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"path"
 	"regexp"
 	"sort"
@@ -57,7 +58,8 @@ func (s *A) assistantTool(r *assistantRun, ref *runtimeRef, call engine.ToolCall
 	r.mu.Lock()
 	tainted := len(r.chat.Tainted) > 0
 	dev := r.chat.MCPDevelopment
-	analysis := r.chat.Delegation != nil && !dev
+	execution := r.chat.SupervisorExecution()
+	analysis := r.chat.Delegation != nil && !dev && !execution
 	ticket := r.chat.Ticket
 	options := opt(r.chat)
 	r.mu.Unlock()
@@ -67,6 +69,24 @@ func (s *A) assistantTool(r *assistantRun, ref *runtimeRef, call engine.ToolCall
 			return fail(r, err)
 		}
 		return res
+	}
+	if execution {
+		switch name {
+		case "list_dir", "read_file":
+			res, err := s.mcpProjectFile(ref.rt, name, assistant.AbsPath(ref.rt.Root, a.Str("path")), a, true)
+			if err != nil {
+				return fail(r, err)
+			}
+			return res
+		case "bash":
+			if _, err := s.mcpFilePath(ref.rt, assistant.AbsPath(ref.rt.Root, a.Str("cwd")), true); err != nil {
+				return fail(r, err)
+			}
+		case "kanban_get", "action_card":
+			if err := s.checkSupervisorTicketTool(r, ref, name, a); err != nil {
+				return fail(r, err)
+			}
+		}
 	}
 	if dev {
 		if err := checkMCPDevelopmentTool(ref.rt, ticket, name, a); err != nil {
@@ -85,7 +105,7 @@ func (s *A) assistantTool(r *assistantRun, ref *runtimeRef, call engine.ToolCall
 	if err := s.missingFor(ref.rt, name); err != nil {
 		return fail(r, err)
 	}
-	if !dev {
+	if !dev && !execution {
 		if readOnly, found := s.pod.AssistantToolReadOnly(name); found && tainted && !readOnly && !s.confirmTool(r, ref.rt.Root, call) {
 			return toolRefused()
 		}
@@ -119,7 +139,7 @@ func (s *A) assistantTool(r *assistantRun, ref *runtimeRef, call engine.ToolCall
 		if mode != engine.Build {
 			free = assistant.RunsFreely(cmd, root, cwd) || assistant.StaysIn(cmd, cwd, assistant.Scratch)
 		}
-		if (dev || !free || tainted) && !s.confirm(r, root, engine.Approval{Call: call, Kind: "command", Command: cmd, Tainted: tainted}) {
+		if (execution || dev || !free || tainted) && !s.confirm(r, root, engine.Approval{Call: call, Kind: "command", Command: cmd, Tainted: tainted}) {
 			why := "Build mode: commands that touch nothing out of the project and " + assistant.Scratch + " run freely"
 			if mode != engine.Build {
 				why = which + " mode: only reading commands, the build and test commands of the project, and commands confined to " + assistant.Scratch + ", run freely"
@@ -129,6 +149,9 @@ func (s *A) assistantTool(r *assistantRun, ref *runtimeRef, call engine.ToolCall
 			}
 			if dev {
 				why = "MCP development: shell commands ask the user"
+			}
+			if execution {
+				why = "MCP Supervisor: shell commands ask the user"
 			}
 			return assistant.ToolResult{Content: "The user refused this command (" + why + ").", Summary: assistant.T("command refused", nil).Raw(), Status: "denied"}
 		}
@@ -225,7 +248,7 @@ func (s *A) assistantTool(r *assistantRun, ref *runtimeRef, call engine.ToolCall
 	if err != nil {
 		return fail(r, err)
 	}
-	if !dev {
+	if !dev && !execution {
 		s.addNested(r, ref, name, a, &res)
 	}
 	s.addChanged(r, ref, name, a, &res)
@@ -293,7 +316,7 @@ func (s *A) confirm(r *assistantRun, root string, req engine.Approval) bool {
 	r.approve, r.chat.Approval, r.state = nil, nil, prev
 	s.publish(r, -1)
 	r.mu.Unlock()
-	return allowed && r.ctx.Err() == nil
+	return allowed && r.ctx.Err() == nil && r.checkDelegationGrant()
 }
 
 // confirmTool asks the user before a tool of a plugin or of the kanban that may change
@@ -544,7 +567,7 @@ func (s *A) editFile(r *assistantRun, rt *runtime.Runtime, call engine.ToolCall,
 		return assistant.ToolResult{}, assistant.Usagef("old_string and new_string are identical")
 	}
 	abs := assistant.AbsPath(rt.Root, p)
-	f, err := readText(rt, abs)
+	f, err := s.readToolText(r, rt, abs)
 	if err != nil {
 		return assistant.ToolResult{}, err
 	}
@@ -562,7 +585,7 @@ func (s *A) editFile(r *assistantRun, rt *runtime.Runtime, call engine.ToolCall,
 	if !s.confirm(r, rt.Root, engine.Approval{Call: call, Kind: "edit", Path: abs, Diff: diff}) {
 		return assistant.ToolResult{Content: "The user refused this change.", Summary: assistant.T("change refused", nil).Raw(), Status: "denied", Diff: diff}, nil
 	}
-	if err := save(rt, abs, next, f.Format); err != nil {
+	if err := s.saveToolText(r, rt, abs, next, f.Format); err != nil {
 		return assistant.ToolResult{}, err
 	}
 	s.pod.Emit(r.project, "git.changed", nil)
@@ -600,17 +623,27 @@ func (s *A) writeFile(r *assistantRun, rt *runtime.Runtime, call engine.ToolCall
 	rel := assistant.RelPath(rt.Root, abs)
 	before := ""
 	var format runtime.Format
-	_, statErr := rt.FS.Stat(abs)
-	created := statErr != nil
-	if !created {
+	var created bool
+	if supervisorExecution(r) {
+		f, err := s.readToolText(r, rt, abs)
+		created = errors.Is(err, fs.ErrNotExist)
+		if err != nil && !created {
+			return assistant.ToolResult{}, err
+		}
+		if !created {
+			before, format = f.Content, f.Format
+		}
+	} else if _, err := rt.FS.Stat(abs); err != nil {
+		created = true
+	} else {
 		f, err := readText(rt, abs)
 		if err != nil {
 			return assistant.ToolResult{}, err
 		}
 		before, format = f.Content, f.Format
-		if before == content {
-			return assistant.OK(rel+" already has this content.", assistant.T("{path}: unchanged", map[string]any{"path": rel})), nil
-		}
+	}
+	if !created && before == content {
+		return assistant.OK(rel+" already has this content.", assistant.T("{path}: unchanged", map[string]any{"path": rel})), nil
 	}
 	diff := assistant.DiffLines(before, content)
 	if created && len(diff) > 0 && diff[0].T == "-" {
@@ -619,10 +652,10 @@ func (s *A) writeFile(r *assistantRun, rt *runtime.Runtime, call engine.ToolCall
 	if !s.confirm(r, rt.Root, engine.Approval{Call: call, Kind: "edit", Path: abs, Diff: diff, Created: created}) {
 		return assistant.ToolResult{Content: "The user refused this write.", Summary: assistant.T("write refused", nil).Raw(), Status: "denied", Diff: diff}, nil
 	}
-	if created {
+	if created && !supervisorExecution(r) {
 		_ = rt.FS.Mkdir(path.Dir(abs))
 	}
-	if err := save(rt, abs, content, format); err != nil {
+	if err := s.saveToolText(r, rt, abs, content, format); err != nil {
 		return assistant.ToolResult{}, err
 	}
 	s.pod.Emit(r.project, "git.changed", nil)
