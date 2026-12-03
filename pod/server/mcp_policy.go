@@ -113,6 +113,8 @@ func (s *Server) allowsMCPTool(i mcpIdentity, t mcpTarget) bool {
 		case "kanban_start":
 			// The released backend also runs saved setup commands during start.
 			return developer && i.grantsWorktrees()
+		case "kanban_prepare_worktree":
+			return i.Profile == mcpSupervisor && i.grantsWorktrees()
 		}
 		return false
 	case "docker":
@@ -217,7 +219,7 @@ func (s *Server) authorizeMCPResource(ctx context.Context, ac mcpAccess, t mcpTa
 func authorizeKanbanOperation(ac mcpAccess, name string, a assistant.Args) error {
 	var actions []string
 	switch name {
-	case "kanban_start":
+	case "kanban_start", "kanban_prepare_worktree":
 		if !ac.Projects[ac.root.ID] {
 			return fmt.Errorf("starting development requires a grant on the main project and its worktrees")
 		}

@@ -115,7 +115,9 @@ Sign in once per browser profile and host. A sign-in on `127.0.0.1` is separate 
 
 The six tools of the **Supervisor** profile run the same development path as the *Dev session* button of the Kanban, so the session appears in the *Agents* tool with its tab, its thread and its statistics. `agent_providers` lists the CLI agents the pod can run, and the models a session of this project tells. `agent_start` takes a ticket number, a provider id, an optional model and a message. It answers the session id at once, while the agent initializes. Its first prompt is the ticket's briefing, then your message.
 
-The ticket must already have its worktree: you or a Developer prepare it first. The grant must cover the main project and its worktrees, `cwd` must be that worktree, and the ticket must be the step to develop of its lineage. The model you give is applied and confirmed before the first prompt; a session that cannot take it ends with its error, and a retry with a valid model opens a new session.
+Use `kanban_prepare_worktree` from the official Kanban plugin to prepare a planned ticket. Pass the ticket number as `id` and an absolute `cwd` in the local project. The tool returns the worktree's absolute `cwd`, its branch, the ticket's state and the registered project ID. It skips saved setup and leaves session launch to a separate call.
+
+Pass the returned `cwd` to `agent_start`. The grant must cover the main project and its worktrees. The ticket must be the step to develop of its lineage. The pod applies and confirms the selected model before the first prompt. If the session rejects the model, retry with a valid model to open a new session.
 
 A worktree has one development reservation. The pod refuses a second development while an ACP turn or Assistant development holds the worktree.
 

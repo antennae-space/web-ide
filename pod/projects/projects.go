@@ -246,7 +246,12 @@ func ChildID(parent string, ticket int64) string {
 
 // PutChild registers (or updates) the project of the worktree of a ticket.
 func (r *Registry) PutChild(parent *Project, ticket int64, title, dir string) (View, error) {
-	return r.put(Project{ID: ChildID(parent.ID, ticket), Title: title, Path: dir, Ticket: ticket}, parent)
+	return r.RegisterChild(parent, ticket, title, dir, false)
+}
+
+// RegisterChild can require the ticket and path to keep their existing association.
+func (r *Registry) RegisterChild(parent *Project, ticket int64, title, dir string, strict bool) (View, error) {
+	return r.put(Project{ID: ChildID(parent.ID, ticket), Title: title, Path: dir, Ticket: ticket}, parent, strict)
 }
 
 // PutWorktree registers the project of another worktree of the repository of parent
@@ -262,10 +267,10 @@ func (r *Registry) PutWorktree(parent *Project, title, dir string) (View, error)
 	}
 	r.mu.Unlock()
 	sum := sha1.Sum([]byte(dir))
-	return r.put(Project{ID: parent.ID + "-w" + hex.EncodeToString(sum[:4]), Title: title, Path: dir}, parent)
+	return r.put(Project{ID: parent.ID + "-w" + hex.EncodeToString(sum[:4]), Title: title, Path: dir}, parent, false)
 }
 
-func (r *Registry) put(p Project, parent *Project) (View, error) {
+func (r *Registry) put(p Project, parent *Project, strict bool) (View, error) {
 	p.Type, p.Parent = parent.Type, parent.ID
 	if parent.SSH != nil {
 		ssh := *parent.SSH
@@ -276,17 +281,37 @@ func (r *Registry) put(p Project, parent *Project) (View, error) {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if strict {
+		dir := resolved(p.Path)
+		for _, cur := range r.items {
+			if cur.Type != p.Type {
+				continue
+			}
+			current := resolved(cur.Path)
+			if cur.ID == p.ID && current != dir || cur.ID != p.ID && current == dir {
+				return View{}, i18n.Errorf("the worktree path conflicts with a registered project: %s", cur.Path)
+			}
+		}
+	}
 	for i, cur := range r.items {
 		if cur.ID == p.ID {
 			p.CreatedAt, p.OpenedAt = cur.CreatedAt, cur.OpenedAt
 			r.items[i] = &p
-			return view(&p), r.save()
+			if err := r.save(); err != nil {
+				r.items[i] = cur
+				return View{}, err
+			}
+			return view(&p), nil
 		}
 	}
 	p.CreatedAt = time.Now()
 	p.OpenedAt = p.CreatedAt
 	r.items = append(r.items, &p)
-	return view(&p), r.save()
+	if err := r.save(); err != nil {
+		r.items = r.items[:len(r.items)-1]
+		return View{}, err
+	}
+	return view(&p), nil
 }
 
 // At is the local project whose folder holds dir, the deepest one: the worktree of a

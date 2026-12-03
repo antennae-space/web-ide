@@ -56,7 +56,7 @@ Work too big for one ticket is split into a **lineage**: a ticket (the root) and
 - The root is merged, gets its pull request and is closed once every step is *Done* or *Abandoned*; a step has no merge, rebase or pull request of its own. Abandoning the root with open steps abandons them too; an abandoned step warns that its commits stay on the branch.
 - The root and the order of a step change only before its development starts; a ticket with steps cannot be deleted.
 - A ticket may also **depend on** tickets of other lineages (no loop, not inside its own lineage): it waits until their lineage is merged into its base or its root is *Done*. An abandoned dependency keeps blocking it.
-- Only the start of the development is blocked (briefing and plan stay open). *Start development*, `kanban.start` and the MCP `kanban_start` refuse with the blockers (`root not started`, `previous step not validated`, `dependency not merged`, `dependency abandoned`); the user can start anyway (*Start anyway…*, written in the history), a model cannot.
+- Only the start of the development is blocked (briefing and plan stay open). *Start development*, `kanban.start`, `kanban_start` and `kanban_prepare_worktree` report the blocking tickets. Only the user can start anyway (*Start anyway…*, written in the history).
 - A dependency merged in the local base branch only (`main`, never pushed by the IDE) and not in the base of the ticket (`origin/main`): the ticket starts from the local branch, and the history says so.
 - In the worktree of a lineage, the default ticket of Claude Code is the current step: the step in progress, else the last one to test, else the root.
 - Cards show `↳ #n` (step of) and a lock with the blocking tickets; the ticket view has a *Lineage* section (root, steps with their order, dependencies with their state, blockers).
@@ -181,6 +181,7 @@ The pod authenticates each `POST /mcp` request with a separate MCP bearer. The g
 | Inspect commands, consoles and previews | Yes | Yes |
 | Run saved commands, type in consoles, offer previews | — | Yes |
 | Manage tickets, plans, notes, goals, feedback, milestones and objectives | Yes | Yes |
+| Prepare a planned worktree using `kanban_prepare_worktree` | With a main project and worktrees grant | — |
 | Create a worktree using `kanban_start` and run its saved setup commands | — | Yes |
 | Move a ticket to To test | Yes | Yes |
 | Close a merged ticket and remove its worktree | — | Yes |
@@ -195,7 +196,13 @@ The pod authenticates each `POST /mcp` request with a separate MCP bearer. The g
 | Wait for or stop an Assistant delegation | Only the owning Supervisor credential | Only the owning ACP session |
 | Invoke other external plugin tools | — | With an explicit plugin and tool grant |
 
-The user or a Developer prepares the worktree before a Supervisor uses it. The external Kanban's current start operation combines worktree creation with setup. The pod refuses this operation for Supervisor before calling the plugin. It also checks the action of multipurpose Kanban tools before dispatch.
+The pod checks the action of multipurpose Kanban tools before dispatch. It exposes `kanban_prepare_worktree` when the installed official Kanban plugin declares it and the Supervisor has a grant that includes worktrees. It checks that grant against the main project selected by `cwd` before calling the plugin.
+
+### Prepare a worktree as Supervisor
+
+Call `kanban_prepare_worktree` with an absolute `cwd` in the granted local project and the planned ticket's `id`. It returns JSON with the ticket number (`ticket`), its Kanban `state`, the Git `branch`, the absolute worktree `cwd` and the registered worktree `project`. A successful start moves a To do ticket to In progress. A lineage step uses the worktree of its root after the required steps are validated.
+
+The tool shares the Kanban start service with the UI and `kanban_start`. Starts for the same project run one at a time, even when requested from different worktrees. The service uses existing Git refs, checks the worktree against Git before reusing it and refuses collisions. It skips fetch and saved setup. A separate call starts a conversation or an agent.
 
 The pod resolves `cwd` once and uses the resulting project and worktree for dispatch. A worktree credential can act on tickets in its lineage. Main project operations such as creating tickets or listing all milestones require a main project grant. Starting an ACP development requires a main project grant. Starting an Assistant development requires access to the ticket worktree. Console IDs belong to their runtime. Conversation IDs are resolved in the granted project, and linked conversation tools also verify the ticket.
 
@@ -222,7 +229,7 @@ With an Assistant grant, a Supervisor can use `assistant_list` and `assistant_re
 The six tools of the Supervisor profile (`plugins/ai/mcp_agents.go`, in the AI plugin, through `Host.MCPTool`) run the Kanban development path, `developTicket` of `plugins/ai/agents.go` — the one the *Dev session* button uses: one session per ticket, named `#<n> <title>`, its first prompt the briefing of the role, then the message of the call. The Developer profile has none of them, in discovery and in direct calls; they are refused on a project where the AI plugin is off.
 
 - `agent_providers` lists the catalog (`acp/catalog.go`): each agent, installed or not, and the models a session of this project told. `agent_start` takes a ticket, a provider id, an optional model and a message: ids only, no command line, no executable. It answers the session id at once, while ACP initializes.
-- The worktree is prepared by the user or a Developer: the ticket's own, else its lineage root's (`kanban.worktreeTicket`). Its project must be registered, `cwd` must be that folder, the grant must include the main project and its worktrees, and the ticket must be the step to develop of its lineage. The model is applied and confirmed before the first prompt; a session that fails ends with its error and a retry opens a new session.
+- Use the ticket worktree or the worktree of its lineage root (`kanban.worktreeTicket`). The Supervisor can get its `cwd` from `kanban_prepare_worktree`. The worktree project must be registered and the grant must include the main project and its worktrees. The ticket must be the step to develop of its lineage. The model is applied and confirmed before the first prompt. A retry opens a new session after a failed start.
 - The Kanban UI, `agent_start` and `kanban_develop` share a development reservation for the worktree. ACP holds it while the first prompt is scheduled and while a turn runs. The Assistant holds it while a development conversation runs. The reservation is released when the turn ends or the start fails.
 - `agent_list` gives the session snapshots bounded by `limit` (state, provider, model, ticket, queued prompts, turns, work time, cost); `agent_read` a bounded thread (`last`, `tools`); `agent_send` sends a prompt, queued while a turn runs; `agent_stop` cancels the turn and drops the queue. The session and its thread stay visible.
 - The permission cards, the forms and the `ask_user` questions of the session go to the Questions tool of the IDE, as for a session opened in the UI. A call refused by the grant, the worktree or the lineage changes nothing in the sessions.

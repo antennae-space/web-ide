@@ -5,7 +5,7 @@ const fs = require('fs')
 const path = require('path')
 const http = require('http')
 const { execSync } = require('child_process')
-const { run, openProject, assert, mcp, mcpToken, unfold, WS, OUT, installOfficial, acceptConfirms, inFrames } = require('../common.cjs')
+const { run, openProject, assert, mcp, mcpRPC, mcpToken, unfold, WS, OUT, installOfficial, acceptConfirms, inFrames } = require('../common.cjs')
 
 const repo = WS + '/demo'
 const env = { ...process.env, GIT_AUTHOR_NAME: 'e2e', GIT_AUTHOR_EMAIL: 'e2e@x', GIT_COMMITTER_NAME: 'e2e', GIT_COMMITTER_EMAIL: 'e2e@x' }
@@ -17,6 +17,107 @@ fs.writeFileSync(repo + '/.ide/folders.json', JSON.stringify({ folders: { src: '
 git('add -A')
 git('add -f .ide/folders.json')
 git('commit -q -m "initial state"')
+
+async function prepareWorktrees(supervisor, requestCount, kp, openBoard) {
+  const tool = 'kanban_prepare_worktree'
+  const text = (response) => response.result.content[0].text
+  const ok = async (name, args, token) => {
+    const response = await mcp(name, args, token)
+    assert(!response.result.isError, name + ': ' + text(response))
+    return text(response)
+  }
+  const refused = async (args, reason, token = supervisor) => {
+    const response = await mcp(tool, args, token)
+    assert(response.result.isError && text(response).includes(reason), 'preparation refused: ' + text(response))
+  }
+  const listed = async (token) => (await (await mcpRPC('tools/list', {}, token)).json()).result.tools.some((t) => t.name === tool)
+  if (!(await listed(supervisor))) {
+    // The pinned Kanban release predates the tool. A companion build exercises the full contract.
+    await refused({ id: 1 }, 'unavailable')
+    return
+  }
+  const developer = mcpToken('developer')
+  assert(!(await listed(developer)), 'Developer does not discover Supervisor worktree preparation')
+  await refused({ id: 1 }, 'unavailable', developer)
+  await refused({ id: 1, cwd: '.' }, 'must be an absolute path')
+  // The earlier development committed the setup log. Leave its command active and
+  // remove the tracked log from the base so a new log would show that setup ran.
+  git('rm -q setup.log')
+  git('commit -qm "Remove the previous setup log"')
+  const create = async (title, args = {}) => Number((await ok('kanban_create', { title, ...args })).match(/Ticket #(\d+) created/i)[1])
+  const plan = (id) => ok('kanban_set_plan', { id, plan: 'Read the marker', goals: [{ title: 'Read the marker' }], size: 's', complexity: 'medium' })
+  const prepare = async (id, cwd = repo) => JSON.parse(await ok(tool, { id, cwd }, supervisor))
+  const prerequisite = await create('Prerequisite')
+  await refused({ id: prerequisite }, 'the ticket must be')
+  const dependent = await create('Dependent', { depends_on: [prerequisite] })
+  await plan(dependent)
+  await refused({ id: dependent, force: true }, 'waits for')
+  const step = await create('Lineage step', { parent: prerequisite })
+  await plan(step)
+  await refused({ id: step }, 'waits for')
+  await plan(prerequisite)
+  const first = await prepare(prerequisite)
+  await refused({ id: step, cwd: first.cwd }, 'waits for')
+  await ok('kanban_move', { id: prerequisite, status: 'to_test', test_summary: 'Read the marker.' }, supervisor)
+  await openBoard()
+  await kp.click('[data-testid=ticket-card-' + prerequisite + ']')
+  await kp.click('[data-testid=ticket-step]')
+  await kp.waitForSelector('[data-testid=ticket-step]', { state: 'detached' })
+  const lineage = await prepare(step, first.cwd)
+  assert(lineage.ticket === step && lineage.cwd === first.cwd && lineage.branch === first.branch && lineage.project === first.project, 'validated step shares the lineage worktree')
+
+  const id = await create('Concurrent')
+  await plan(id)
+  const results = await Promise.all([repo, first.cwd, repo, first.cwd].map((cwd) => prepare(id, cwd)))
+  const worktree = results[0]
+  assert(results.every((r) => JSON.stringify(r) === JSON.stringify(worktree)), 'concurrent calls from both backends return the same worktree')
+  assert(worktree.cwd === fs.realpathSync(repo + '/.ide/worktrees/' + id + '-concurrent'), 'the tool returns the absolute checkout path')
+  assert(worktree.ticket === id && worktree.state === 'in_progress' && worktree.branch === 'ticket/' + id + '-concurrent', 'the tool returns the ticket, state and branch')
+  assert(git('branch --show-current', worktree.cwd) === worktree.branch, 'the branch is checked out at cwd')
+  assert(git('worktree list --porcelain').split('\n').filter((s) => s === 'branch refs/heads/' + worktree.branch).length === 1, 'Git has one checkout for the ticket')
+  await openBoard()
+  await kp.click('[data-testid=ticket-card-' + id + ']')
+  await kp.waitForSelector('[data-testid=ticket-status]:has-text("In progress")')
+  const marker = worktree.cwd + '/uncommitted.txt'
+  fs.writeFileSync(marker, 'keep this change')
+  assert((await prepare(id, worktree.cwd)).project === worktree.project && fs.readFileSync(marker, 'utf8') === 'keep this change', 'retry reuses the registered worktree and preserves edits')
+  git('switch -q --detach', worktree.cwd)
+  await refused({ id }, 'is not a worktree of this repository on branch')
+  assert(git('branch --show-current', worktree.cwd) === '', 'preparation preserves a detached checkout')
+  git('switch -q ' + worktree.branch, worktree.cwd)
+  assert(!fs.existsSync(worktree.cwd + '/setup.log'), 'preparation skips the saved setup command')
+  assert(requestCount() === 0, 'preparation starts no Assistant turn')
+  assert((await ok('agent_list', { cwd: worktree.cwd }, supervisor)).includes('No agent session'), 'preparation starts no ACP session')
+
+  const collision = await create('Collision')
+  await plan(collision)
+  const dest = repo + '/.ide/worktrees/' + collision + '-collision'
+  fs.symlinkSync(first.cwd, dest)
+  await refused({ id: collision }, 'invalid ticket worktree directory')
+  assert(fs.lstatSync(dest).isSymbolicLink(), 'collision preserves the symbolic link')
+  fs.unlinkSync(dest)
+  fs.mkdirSync(dest)
+  await refused({ id: collision }, 'path already exists')
+  assert(fs.readdirSync(dest).length === 0, 'collision preserves even an empty directory')
+  fs.rmdirSync(dest)
+  git('branch ticket/' + collision + '-collision')
+  await refused({ id: collision }, 'already exists')
+  assert(!fs.existsSync(dest), 'branch collision creates no worktree')
+  git('branch -d ticket/' + collision + '-collision')
+
+  const registry = path.join(process.env.E2E_DATA, 'projects.json')
+  fs.renameSync(registry, registry + '.backup')
+  fs.mkdirSync(registry)
+  try {
+    await refused({ id: collision }, 'projects.json')
+    assert(fs.existsSync(dest + '/.git'), 'a registration failure preserves the created worktree')
+  } finally {
+    fs.rmdirSync(registry)
+    fs.renameSync(registry + '.backup', registry)
+  }
+  const recovered = await prepare(collision)
+  assert(recovered.cwd === fs.realpathSync(dest) && recovered.state === 'in_progress', 'retry after a registration failure reuses the checkout')
+}
 
 const requests = []
 const sse = (res, delta) => res.write(`data: ${JSON.stringify({ choices: [{ index: 0, delta, finish_reason: null }] })}\n\n`)
@@ -283,6 +384,9 @@ run(async ({ page, ctx }) => {
     await kp.click('[data-testid=kanban-consolidate]')
     await kp.waitForSelector('[data-testid=consolidate-past]:has-text("#3") [data-testid=consolidate-past-state]:has-text("Rolled back")')
     assert(true, 'the card and the list of the dialog show the rollback')
+    await kp.click(':is(.modal-foot, .ide-modal-foot) button:has-text("Cancel")')
+    const callsBeforePrepare = requests.length
+    await prepareWorktrees(supervisor, () => requests.length - callsBeforePrepare, kp, openBoard)
   } finally {
     fake.close()
   }
