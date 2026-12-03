@@ -13,10 +13,12 @@ const POD = path.join(__dirname, '../../bin/web-ide-pod')
 const upgrade = () =>
   new Promise((resolve) => execFile(POD, ['keeper', '-upgrade', '-data', process.env.E2E_DATA], (err, stdout, stderr) => resolve({ err, out: stdout + stderr })))
 const http = require('http')
-const { run, openProject, assert } = require('../common.cjs')
+const { run, openProject, assert, mcp, mcpToken } = require('../common.cjs')
 
 // A model server that writes slowly: 40 words in 4 s, then runs a command, then ends.
 const requests = []
+const delegationRequests = []
+let testingDelegation = false
 const fake = http.createServer(async (req, res) => {
   if (req.url === '/v1/models') return res.end(JSON.stringify({ data: [{ id: 'slow-model' }] }))
   if (req.url !== '/v1/chat/completions') return res.writeHead(404).end()
@@ -26,6 +28,21 @@ const fake = http.createServer(async (req, res) => {
   requests.push(r)
   res.writeHead(200, { 'Content-Type': 'text/event-stream' })
   const send = (delta, finish = null) => res.write(`data: ${JSON.stringify({ choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`)
+  if (testingDelegation) {
+    delegationRequests.push(r)
+    if (delegationRequests.length === 1) {
+      send({ tool_calls: [{ index: 0, id: 'check', type: 'function', function: { name: 'read_file', arguments: JSON.stringify({ path: 'notes.txt' }) } }] })
+      send({}, 'tool_calls')
+      return res.end('data: [DONE]\n\n')
+    }
+    if (delegationRequests.length === 2) {
+      send({ content: 'Reviewing the deployment' })
+      return
+    }
+    send({ content: 'Deployment review resumed.' })
+    send({}, 'stop')
+    return res.end('data: [DONE]\n\n')
+  }
   const results = r.messages.filter((m) => m.role === 'tool').length
   if (results === 0) {
     for (let i = 0; i < 40 && !res.destroyed; i++) {
@@ -148,6 +165,29 @@ run(async ({ page }) => {
     const toolResult = requests[1]?.messages.find((m) => m.role === 'tool')?.content ?? ''
     assert(finished && /done-cmd/.test(toolResult) && /Exit code: 0/.test(toolResult), 'the command ends across the restart and its result reaches the model: ' + toolResult.slice(0, 120))
     assert(requests.length === 2, 'the model is asked once per step: ' + requests.length + ' requests')
+
+    // A delegated turn needs a new, authorized resume after the pod restarts.
+    testingDelegation = true
+    const supervisor = mcpToken('observer')
+    const call = async (name, args) => {
+      const { result } = await mcp(name, args, supervisor)
+      assert(result && !result.isError, name + ' succeeds')
+      return JSON.parse(result.content[0].text)
+    }
+    const turn = await call('assistant_start', { mode: 'build', message: 'Review the deployment fixture' })
+    const target = new URL(turn.local_url)
+    for (let i = 0; i < 50 && delegationRequests.length < 2; i++) await page.waitForTimeout(100)
+    const active = await call('assistant_wait', { chat: turn.chat, turn: turn.turn, timeout_ms: 0 })
+    if (delegationRequests.length !== 2 || active.state !== 'running') throw new Error('Expected the model to be serving the delegation: ' + JSON.stringify(active))
+    execFileSync('bash', [process.env.E2E_RESTART_POD])
+    await page.goto(process.env.E2E_URL + target.pathname + target.search)
+    await page.waitForSelector('.ai-error:has-text("Interrupted: the pod stopped.")')
+    assert(delegationRequests.length === 2, 'startup leaves the delegated turn interrupted')
+    await page.getByTestId('ai-resume').click()
+    await page.waitForSelector('.ai-msg.assistant:not(.live):has-text("Deployment review resumed.")')
+    const resumedTurn = await call('assistant_wait', { chat: turn.chat })
+    assert(resumedTurn.turn !== turn.turn && resumedTurn.state === 'completed' && delegationRequests.length === 3, 'Resume creates one new turn in the same conversation')
+    testingDelegation = false
 
     // An update of the keeper while an answer is written waits for its end.
     await page.getByTestId('assistant-new').click()

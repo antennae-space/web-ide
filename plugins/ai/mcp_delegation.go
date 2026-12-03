@@ -24,6 +24,7 @@ const (
 )
 
 var errMCPConversation = i18n.New("conversation is unavailable to this MCP credential")
+var errDelegationResume = i18n.New("only a failed or cancelled Assistant delegation can be resumed")
 
 type delegationResult struct {
 	Chat            string `json:"chat"`
@@ -133,11 +134,6 @@ func (s *A) startMCPDelegation(sc plugins.MCPScope, c *engine.Chat, from int) (s
 	if !s.mcpChatAllowed(sc, c) {
 		return "", errMCPConversation
 	}
-	if c.Delegation.Turn != "" && delegationWaiting(c.Delegation.State) {
-		// Only the retained transcript can survive a pod restart.
-		c.Running, c.Approval, c.Queue = nil, nil, nil
-		closeToolCalls(c, "Interrupted: the pod stopped before this tool ended.")
-	}
 	receipt := delegationReceipt(sc, c)
 	turn, err := s.startRunGranted(chatLocOf(sc.Root), sc.Root.ID, c.MCPProject, sc.Lang, c, from, sc.RefreshDelegationGrant)
 	if err != nil {
@@ -159,6 +155,26 @@ func (s *A) delegationMCPTools() []plugins.MCPTool {
 	chat := plugins.Str("Conversation id returned by assistant_start or kanban_develop")
 	turn := plugins.Str("Turn id returned by assistant_start, assistant_send or assistant_wait. Defaults to the current turn")
 	return []plugins.MCPTool{
+		{
+			Name:        "assistant_resume",
+			Description: "Resumes a failed or cancelled turn of an owned Assistant delegation in the same conversation. Pass the turn to resume. Returns the new turn id for assistant_wait.",
+			Props:       map[string]any{"chat": chat, "turn": plugins.Str("Failed or cancelled turn id from assistant_wait")},
+			Required:    []string{"chat", "turn"},
+			Run: func(_ context.Context, sc plugins.MCPScope, raw json.RawMessage) (string, error) {
+				a, err := bind[struct{ Chat, Turn string }](raw)
+				if err != nil {
+					return "", err
+				}
+				c, err := s.openMCPChatForTurn(sc, a.Chat)
+				if err != nil || c.Delegation == nil || a.Turn == "" || c.Delegation.Turn != a.Turn {
+					return "", errMCPConversation
+				}
+				if !delegationResumable(c) {
+					return "", errDelegationResume
+				}
+				return s.startMCPDelegation(sc, c, resumeFrom(c))
+			},
+		},
 		{
 			Name:        "assistant_wait",
 			Description: "Waits for an owned Assistant turn to finish or need the user. Returns the state, result and whether the wait timed out.",
@@ -259,6 +275,10 @@ func delegationWaiting(state string) bool {
 	return state == "running" || state == "queued" || state == "stopping" || state == "compacting"
 }
 
+func delegationResumable(c *engine.Chat) bool {
+	return c.Delegation.State == "failed" || c.Delegation.State == "cancelled"
+}
+
 func (s *A) waitDelegation(ctx context.Context, sc plugins.MCPScope, id, turn string, timeout time.Duration) (delegationResult, error) {
 	deadline := time.NewTimer(timeout)
 	defer deadline.Stop()
@@ -269,22 +289,17 @@ func (s *A) waitDelegation(ctx context.Context, sc plugins.MCPScope, id, turn st
 	turn = c.Delegation.Turn
 	r := s.run(id)
 	if r == nil || r.turn != turn {
-		if delegationWaiting(c.Delegation.State) {
+		if delegationInterrupted(c) || c.Running != nil || c.Approval != nil {
 			// The run saves its final state before it leaves the active map.
-			c, err = s.loadMCPChat(sc, id)
+			c, err = s.openMCPChatForTurn(sc, id)
 			if err != nil || c.Delegation == nil || c.Delegation.Turn != turn {
 				return delegationResult{}, errMCPConversation
 			}
 		}
-		res := delegationSnapshot(c)
-		if delegationWaiting(res.State) {
-			interruptDelegation(c)
-			res = delegationSnapshot(c)
-		}
 		if !sc.RefreshDelegationGrant() {
 			return delegationResult{}, errMCPConversation
 		}
-		return res, nil
+		return delegationSnapshot(c), nil
 	}
 
 	timedOut := false
@@ -330,18 +345,17 @@ func (s *A) stopRun(r *assistantRun) {
 
 func (s *A) stopDelegation(project, parent string) {
 	s.assistants.mu.Lock()
-	var active *assistantRun
+	var active []*assistantRun
 	for _, r := range s.assistants.runs {
 		if r.project == project && r.acpParent == parent {
-			active = r
-			break
+			active = append(active, r)
 		}
 	}
 	s.assistants.mu.Unlock()
-	if active != nil {
-		active.mu.Lock()
-		s.stopRun(active)
-		active.mu.Unlock()
+	for _, r := range active {
+		r.mu.Lock()
+		s.stopRun(r)
+		r.mu.Unlock()
 	}
 }
 
@@ -372,15 +386,14 @@ func (s *A) stopMCPDelegation(sc plugins.MCPScope, id, turn string) (delegationR
 	if err != nil || c.Delegation == nil || turn != "" && c.Delegation.Turn != turn || s.assistants.runs[id] != nil {
 		return delegationResult{}, errMCPConversation
 	}
+	if err := s.reconcileDelegation(chatLocOf(sc.Root), c); err != nil {
+		return delegationResult{}, err
+	}
 	if c.Delegation.State == "waiting_user" {
 		from := stopDelegatedChat(c)
 		return delegationSnapshot(c), s.publishIdle(chatLocOf(sc.Root), sc.Root.ID, c, from)
 	}
-	res := delegationSnapshot(c)
-	if delegationWaiting(res.State) {
-		res.State, res.Error = "failed", "Interrupted: the pod stopped."
-	}
-	return res, nil
+	return delegationSnapshot(c), nil
 }
 
 func stopDelegatedChat(c *engine.Chat) int {

@@ -484,6 +484,8 @@ func (s *A) agentStatus(r *assistantRun) (assistant.ToolResult, error) {
 // adopted sub-agent (the caller saves it and adds it to the children of r).
 func adoptable(r *assistantRun, c *engine.Chat) error {
 	switch {
+	case c.Delegation != nil:
+		return failf("an MCP delegation cannot be adopted")
 	case c.ID == r.id:
 		return failf("a conversation cannot adopt itself")
 	case c.Parent == r.id:

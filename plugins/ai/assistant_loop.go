@@ -65,9 +65,11 @@ func (s *A) registerRun(r *assistantRun, grant func() bool) error {
 		if !r.chat.SupervisorExecution() && !s.delegationModelConfigured(r.chat.Server, r.chat.Model) {
 			return i18n.New("this model is not configured for Assistant delegation")
 		}
-		for _, active := range s.assistants.runs {
-			if active.turn != "" && active.delegationOwner == r.chat.MCPOwner && active.project == r.project {
-				return i18n.New("this MCP caller already has an active Assistant delegation")
+		if grant != nil {
+			for _, active := range s.assistants.runs {
+				if active.turn != "" && active.delegationOwner == r.chat.MCPOwner && active.project == r.project {
+					return i18n.Errorf("this MCP caller already has an active Assistant delegation (%s, turn %s)", active.id, active.turn)
+				}
 			}
 		}
 		if d.Turn != "" {

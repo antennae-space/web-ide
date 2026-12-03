@@ -285,10 +285,10 @@ func (s *A) supervisorChatAllowed(sc plugins.MCPScope, c *engine.Chat, project s
 	return err == nil && ticket.ID == c.Ticket.ID && ticket.linked(c.ID)
 }
 
-// Recover an interrupted manual conversation only after checking its grant.
+// Recover an interrupted conversation only after checking its grant.
 func (s *A) openMCPChatForTurn(sc plugins.MCPScope, id string) (*engine.Chat, error) {
 	c, err := s.loadMCPChat(sc, id)
-	if err != nil || c.Delegation != nil || c.Running == nil && c.Approval == nil {
+	if err != nil || !delegationInterrupted(c) && c.Running == nil && c.Approval == nil {
 		return c, err
 	}
 	c, err = s.openChat(chatCtx{chatLocOf(sc.Root), sc.Root.ID}, id)

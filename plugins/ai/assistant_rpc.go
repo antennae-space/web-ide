@@ -181,19 +181,20 @@ func minFrom(a, b int) int {
 // openChat reads a conversation for a window. A conversation left running by a pod that
 // stopped is closed as interrupted.
 func (s *A) openChat(cc chatCtx, id string) (*engine.Chat, error) {
-	if r := s.run(id); r != nil {
+	s.assistants.mu.Lock()
+	if s.assistants.runs[id] != nil {
+		s.assistants.mu.Unlock()
 		return s.readChat(cc, id)
 	}
+	defer s.assistants.mu.Unlock()
 	c, err := s.loadChat(cc.loc, id)
 	if err != nil {
 		return nil, err
 	}
+	if c.Delegation != nil {
+		return c, s.reconcileDelegation(cc.loc, c)
+	}
 	if c.Running != nil || c.Approval != nil {
-		if c.Delegation != nil {
-			interruptDelegation(c)
-			_ = s.saveChat(cc.loc, c)
-			return c, nil
-		}
 		c.Running, c.Approval = nil, nil
 		if c.Agent != nil && c.Agent.Status == engine.AgentRunning {
 			c.Agent.Status, c.Agent.Error = engine.AgentError, "Interrupted: the pod stopped."
@@ -313,6 +314,10 @@ func (s *A) registerAssistant() {
 		}
 		if r := s.run(a.ID); r != nil {
 			r.mu.Lock()
+			if r.root != cc.root {
+				r.mu.Unlock()
+				return nil, i18n.New("conversation not found")
+			}
 			if !r.done {
 				r.chat.Queue = append(r.chat.Queue, engine.QueuedMessage{ID: assistant.NewID(), Text: a.Text, Parts: a.Parts, Attachments: a.Attachments, Display: a.Display})
 				if a.Options != nil {
@@ -400,6 +405,7 @@ func (s *A) registerAssistant() {
 		ID     string `json:"id"`
 		Server string `json:"server"`
 		Model  string `json:"model"`
+		Turn   string `json:"turn"`
 	}
 	// restart runs a conversation that does not run, after f changed it.
 	restart := func(c *Client, cc chatCtx, a restartArg, f func(chat *engine.Chat) (int, error)) error {
@@ -409,6 +415,9 @@ func (s *A) registerAssistant() {
 		chat, err := s.openChat(cc, a.ID)
 		if err != nil {
 			return err
+		}
+		if a.Turn != "" && (chat.Delegation == nil || chat.Delegation.Turn != a.Turn) {
+			return errRunActive
 		}
 		if a.Server != "" && a.Model != "" {
 			chat.Server, chat.Model = a.Server, a.Model
@@ -428,6 +437,9 @@ func (s *A) registerAssistant() {
 			return nil, err
 		}
 		return nil, restart(c, cc, a, func(chat *engine.Chat) (int, error) {
+			if chat.Delegation != nil && !delegationResumable(chat) {
+				return -1, errDelegationResume
+			}
 			return resumeFrom(chat), nil
 		})
 	}))

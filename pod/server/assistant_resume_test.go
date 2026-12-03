@@ -34,11 +34,13 @@ func podAt(t *testing.T, dir, sock string) (*Server, *httptest.Server) {
 	s := &Server{Cfg: cfg, Store: st, Token: "secret-token-0123456789abcdef0123", Projects: reg, Settings: sets,
 		Desks: desks.New(st), Models: hfcache.New(st.Path("models", "hf")), Pool: sshx.NewPool(sshx.NewHostKeys(st.Path("known_hosts"))),
 		Static: fstest.MapFS{"index.html": {Data: []byte("<html>app</html>")}}}
-	c, _, err := keeper.Dial(sock)
-	if err != nil {
-		t.Fatal(err)
+	if sock != "" {
+		c, _, err := keeper.Dial(sock)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.Keeper = c
 	}
-	s.Keeper = c
 	s.Init()
 	s.Started()
 	ts := httptest.NewServer(s)
@@ -49,7 +51,9 @@ func podAt(t *testing.T, dir, sock string) (*Server, *httptest.Server) {
 func stopPod(s *Server, ts *httptest.Server) {
 	ts.Close()
 	s.Shutdown()
-	s.Keeper.Close()
+	if s.Keeper != nil {
+		s.Keeper.Close()
+	}
 }
 
 func keeperFor(t *testing.T) string {

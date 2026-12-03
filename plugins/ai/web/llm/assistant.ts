@@ -87,6 +87,7 @@ interface Update {
   ticket?: Chat['ticket']
   requestedEffort?: Chat['requestedEffort']
   effortPolicy?: Chat['effortPolicy']
+  delegationTurn?: string
   queue: Chat['queue']
   approval?: Chat['approval']
   resetAt?: number
@@ -141,6 +142,7 @@ on('assistant.update', (u: Update) => {
       c.ticket = u.ticket
       c.requestedEffort = u.requestedEffort
       c.effortPolicy = u.effortPolicy
+      c.delegation = u.delegationTurn ? { turn: u.delegationTurn } : undefined
       c.queue = u.queue ?? []
       c.resetAt = u.resetAt
       c.nested = u.nested
@@ -444,13 +446,13 @@ const chosen = (switchModel: boolean) => (switchModel ? { server: config.server,
 /** Goes on from the last completed step (after an error or a stop), with the model chosen when switchModel. */
 export async function resume(switchModel = false) {
   if (live.busy) return
-  await request('assistant.resume', { id: chat.id, ...chosen(switchModel) })
+  await request('assistant.resume', { id: chat.id, turn: chat.delegation?.turn, ...chosen(switchModel) })
 }
 
 /** Asks again from the last user message (after an error or a stop), with the model chosen when switchModel. */
 export async function retry(switchModel = false) {
   if (live.busy) return
-  await request('assistant.retry', { id: chat.id, ...chosen(switchModel) })
+  await request('assistant.retry', { id: chat.id, turn: chat.delegation?.turn, ...chosen(switchModel) })
 }
 
 /** Abandons a conversation that failed: it is no longer shown as failed (a sub-agent is stopped). */

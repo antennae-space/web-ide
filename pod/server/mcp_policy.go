@@ -92,7 +92,7 @@ func (s *Server) allowsMCPTool(i mcpIdentity, t mcpTarget) bool {
 		switch t.name {
 		case "assistant_list", "assistant_read", "assistant_send", "assistant_start":
 			return i.Assistant
-		case "assistant_wait", "assistant_stop":
+		case "assistant_wait", "assistant_stop", "assistant_resume":
 			return i.Assistant && (i.Profile == mcpSupervisor || i.acpSession != "")
 		case "kanban_conversation":
 			return developer && (i.acpSession == "" || i.Assistant)

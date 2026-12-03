@@ -320,6 +320,9 @@ func (s *A) reply(sc plugins.MCPScope, loc llm.ChatLocation, root, project, lang
 				if r.ctx.Err() != nil {
 					return "", errMCPConversation
 				}
+				if r.delegationGrant == nil {
+					return "", errRunActive
+				}
 				size := len(text)
 				for _, q := range r.chat.Queue {
 					size += len(q.Text)

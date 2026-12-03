@@ -83,6 +83,9 @@ func (s *A) assistantStats(ctx context.Context, c *Client, cc chatCtx, p json.Ra
 // readChat: a conversation as it is now (the running one from memory), without changing it.
 func (s *A) readChat(cc chatCtx, id string) (*engine.Chat, error) {
 	if r := s.run(id); r != nil {
+		if r.root != cc.root {
+			return s.loadChat(cc.loc, id)
+		}
 		r.mu.Lock()
 		defer r.mu.Unlock()
 		data, _ := json.Marshal(r.chat)

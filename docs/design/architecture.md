@@ -59,6 +59,8 @@ The keeper updates itself without losing its processes (`keeper/upgrade.go`): `w
 
 The keeper also relays HTTP requests (`keeper/http.go`): the completions of the assistant go through it (`llm.Relay`), so the answer being written is kept outside the pod. The conversations running are listed in `<data>/running.json`; a pod that stops saves nothing more, and the next one takes them back before it listens (`server/assistant_resume.go`): the completion awaited is read again from the relay (the parser replays it from the start, the model is not asked again), the command of a tool call that ran in the keeper (`bash` as a piped process, `run_command` in its console) is followed again until its deadline, the other tool calls without result run again (an approval is asked again). A run whose stream the keeper does not have is closed as interrupted, as without keeper.
 
+Assistant delegations need a new authorized turn after a pod restart. Startup saves an interrupted delegation as failed, or as cancelled if it was stopping. It closes the unfinished tool calls and preserves completed results. The same recovery runs on access if the saved turn was absent from the journal. Only registered runs can hold a caller's active delegation slot.
+
 ## Repository layout
 
 | Path | Content |

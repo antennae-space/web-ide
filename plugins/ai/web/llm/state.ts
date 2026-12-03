@@ -312,6 +312,7 @@ export interface Chat {
   /** effort: chosen for the session from the complexity of the ticket, instead of the one of the options. */
   ticket?: { id: number; role: ChatRole; feedback?: number; project?: string; effort?: 'auto' | Effort }
   mcpProject?: string
+  delegation?: { turn: string }
   requestedEffort?: 'auto' | Effort
   effortPolicy?: 'auto' | Effort
   options?: { effort?: 'auto' | Effort }

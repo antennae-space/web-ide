@@ -32,15 +32,19 @@ func (s *A) runningPath() string { return s.Store.Path("running.json") }
 // saveRunning writes the conversations of s.assistants (called when one starts or ends).
 func (s *A) saveRunning() {
 	s.assistants.mu.Lock()
+	defer s.assistants.mu.Unlock()
 	list := make([]runningEntry, 0, len(s.assistants.runs))
 	for _, r := range s.assistants.runs {
 		list = append(list, runningEntry{ID: r.id, Loc: r.loc, Root: r.root, Project: r.project, Lang: r.lang})
 	}
-	s.assistants.mu.Unlock()
 	data, _ := json.Marshal(list)
 	tmp := s.runningPath() + ".tmp"
-	if os.WriteFile(tmp, data, 0o600) == nil {
-		_ = os.Rename(tmp, s.runningPath())
+	err := os.WriteFile(tmp, data, 0o600)
+	if err == nil {
+		err = os.Rename(tmp, s.runningPath())
+	}
+	if err != nil {
+		log.Printf("assistant: save running conversations: %v", err)
 	}
 }
 
@@ -80,51 +84,77 @@ func (s *A) ResumeRuns() {
 	if err != nil {
 		return
 	}
-	_ = os.Remove(s.runningPath())
 	var list []runningEntry
 	if json.Unmarshal(data, &list) != nil || len(list) == 0 {
 		return
 	}
 	if s.Keeper == nil {
 		log.Printf("assistant: %d conversation(s) ran when the pod stopped; without keeper they are interrupted", len(list))
-		return
 	}
 	relays := map[string]bool{}
-	if l, err := s.Keeper.ListHTTP(""); err == nil {
-		for _, h := range l {
-			relays[h.ID] = true
+	if s.Keeper != nil {
+		if l, err := s.Keeper.ListHTTP(""); err == nil {
+			for _, h := range l {
+				relays[h.ID] = true
+			}
 		}
 	}
+	var resumed []*assistantRun
 	for _, e := range list {
 		c, err := s.loadChat(e.Loc, e.ID)
 		if err != nil {
 			continue
 		}
-		if r := s.resumeRun(e, c, relays); r != "" {
-			log.Printf("assistant: %s taken back (%s)", e.ID, r)
+		if c.Delegation != nil {
+			if err := s.reconcileDelegation(e.Loc, c); err != nil {
+				log.Printf("assistant: reconcile delegation %s: %v", c.ID, err)
+			}
+		} else if s.Keeper != nil {
+			if r, how := s.resumeRun(e, c, relays); r != nil {
+				resumed = append(resumed, r)
+				log.Printf("assistant: %s taken back (%s)", e.ID, how)
+			}
 		}
 	}
 	s.saveRunning()
+	for _, r := range resumed {
+		go s.loop(r)
+	}
 }
 
-// resumeRun starts the run of c again where it was; "" when it cannot (it is then closed as
-// interrupted when opened, as without keeper).
-func (s *A) resumeRun(e runningEntry, c *engine.Chat, relays map[string]bool) string {
-	if c.Delegation != nil {
-		// The caller grant is held in the running pod. Do not replay its delegated
-		// tool calls after a restart.
-		if run := c.Running; run != nil {
-			if run.Stream != "" {
-				_ = s.Keeper.ForgetHTTP(run.Stream)
-			}
-			if run.Proc != "" {
-				_ = s.Keeper.Forget(run.Proc)
-			}
-		}
-		interruptDelegation(c)
-		_ = s.saveChat(e.Loc, c)
-		return ""
+// reconcileDelegation closes a turn left by the old pod. The caller must exclude
+// registration of a live run. A saved terminal turn wins over a stale journal entry.
+func (s *A) reconcileDelegation(loc llm.ChatLocation, c *engine.Chat) error {
+	interrupted := delegationInterrupted(c)
+	if !interrupted && c.Running == nil && c.Approval == nil {
+		return nil
 	}
+	// A new turn needs fresh authorization. Close the old work without replaying it.
+	if run := c.Running; s.Keeper != nil && run != nil {
+		if run.Stream != "" {
+			_ = s.Keeper.ForgetHTTP(run.Stream)
+		}
+		if run.Proc != "" {
+			_ = s.Keeper.Forget(run.Proc)
+		}
+	}
+	if interrupted {
+		interruptDelegation(c)
+	} else {
+		c.Running, c.Approval, c.Queue = nil, nil, nil
+	}
+	return s.saveChat(loc, c)
+}
+
+func delegationInterrupted(c *engine.Chat) bool {
+	d := c.Delegation
+	return d != nil && (delegationWaiting(d.State) ||
+		(d.State == "" || d.State == "waiting_user") && (c.Running != nil || c.Approval != nil))
+}
+
+// resumeRun prepares a local run to continue where it was. A missing run is closed as
+// interrupted when opened.
+func (s *A) resumeRun(e runningEntry, c *engine.Chat, relays map[string]bool) (*assistantRun, string) {
 	run := c.Running
 	if run == nil {
 		run = &engine.Running{}
@@ -134,7 +164,7 @@ func (s *A) resumeRun(e runningEntry, c *engine.Chat, relays map[string]bool) st
 	switch {
 	case run.Stream != "":
 		if !relays[run.Stream] {
-			return ""
+			return nil, ""
 		}
 		r.resumeStream = run
 		how = "completion " + run.Stream
@@ -159,10 +189,9 @@ func (s *A) resumeRun(e runningEntry, c *engine.Chat, relays map[string]bool) st
 	}
 	c.Approval = nil
 	if err := s.registerRun(r, nil); err != nil {
-		return ""
+		return nil, ""
 	}
-	go s.loop(r)
-	return how
+	return r, how
 }
 
 // unfinishedCalls are the tool calls of the last answer without a result (or with the

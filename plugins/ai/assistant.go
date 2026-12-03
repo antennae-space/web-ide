@@ -146,6 +146,7 @@ type assistantUpdate struct {
 	Stream          string                 `json:"stream,omitempty"`
 	RequestedEffort string                 `json:"requestedEffort,omitempty"`
 	EffortPolicy    string                 `json:"effortPolicy,omitempty"`
+	DelegationTurn  string                 `json:"delegationTurn,omitempty"`
 	Title           string                 `json:"title"`
 	Mode            string                 `json:"mode,omitempty"`
 	Ticket          *engine.TicketLink     `json:"ticket,omitempty"`
@@ -173,6 +174,9 @@ func updateOf(c *engine.Chat, state string, ahead, from int) assistantUpdate {
 	if c.MCPProject != "" || c.RequestedEffort != "" {
 		u.RequestedEffort = c.RequestedEffort
 		u.EffortPolicy = effortPolicy(c, opt(c))
+	}
+	if c.Delegation != nil {
+		u.DelegationTurn = c.Delegation.Turn
 	}
 	if u.Queue == nil {
 		u.Queue = []engine.QueuedMessage{}

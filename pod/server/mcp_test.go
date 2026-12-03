@@ -16,7 +16,7 @@ import (
 // agent_stop), listed by the AI plugin.
 const supervisorOnly = 6
 
-const acpAssistantOnly = 2 // assistant_wait and assistant_stop
+const acpAssistantOnly = 3 // assistant_wait, assistant_stop and assistant_resume
 
 func newMCPClient(t *testing.T, s *Server, url, project string) *mcpClient {
 	t.Helper()

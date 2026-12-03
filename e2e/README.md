@@ -51,7 +51,7 @@ flowchart LR
 - `kanbangit`: Kanban and git: development started from a ticket creates its branch and worktree; Consolidate (#235): the Done ticket offered, a New one added by hand, the estimate, Start runs the session of role `consolidation` (one commit citing its source), the ticket lists its sources and its card says Consolidation, the sources no longer offered and the run listed as proposed; #236: a second lesson dropped alone (a revert on the branch), the merge without it, the rollback of the merge on main (the file gone, a revert commit), the badges and the state *Rolled back*
   - #354: with a Kanban build that declares `kanban_prepare_worktree`, checks profile enforcement, dependencies, lineage, concurrent requests from separate worktrees, collisions and retry after a registration failure. The returned worktree preserves local edits and starts no setup or agent.
 - `milestones`: Milestones of the Kanban: one created from a ticket, its user stories by Claude (MCP), validated by the user; the objectives
-- `keeper`: Keeper: a terminal survives a restart of the pod (run.sh starts a keeper for this suite and gives the command restarting the pod)
+- `keeper`: A terminal and a local Assistant turn survive a pod restart. A Supervisor delegation resumes in the IDE with a new turn in the same conversation. The owning credential can read the result.
 - `keyboard`: Keyboard navigation: one shortcut per tool, Escape back to the editor, arrows inside toolbars and tab bars (one Tab stop per bar)
 - `lan`: LAN (#50): the pods of one account reach each other on the local network with no relay
 - `llm` [ai]: Assistant: server setup, model list, streamed answer with tool calls (read, language server, confirmed edit)

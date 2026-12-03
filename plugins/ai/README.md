@@ -6,6 +6,8 @@ A Developer with an Assistant grant can use `kanban_develop` to start a linked B
 
 Supervisors with an Assistant grant and managed ACP Developers can start read-only analysis. The caller uses `assistant_wait` and `assistant_stop` for its own delegations in the exact project. Both analysis and linked development use the normal turn loop and the sub-agent model rules in [ACP Assistant delegation](../../docs/design/kanban.md#acp-assistant-delegation). The wait reads the persisted turn and subscribes to updates published after each save. The stop uses the Assistant cancellation path. The IDE keeps the complete transcript. See [the smoke test](../../docs/guide.md#delegate-to-the-assistant-from-an-acp-session).
 
+`assistant_resume` uses the failed or cancelled turn ID to start a new turn in the same conversation. Startup and first access reconcile interrupted delegations against the saved transcript. A resume keeps the saved project and tool scope. The MCP path requires the owning credential and current grant.
+
 The MCP tools `agent_providers`, `agent_start`, `agent_list`, `agent_read`, `agent_send` and `agent_stop` (`mcp_agents.go`) run the same session path as the Agents tool, for the Supervisor profile only. The list, read, send and stop tools resolve sessions across the registered projects of the family that the grant covers. The session manager stays with the owner worktree.
 
 The Assistant, the Agents tool, doodles and the board of a conversation. It provides the `assistant` and `agents` capabilities. A built-in plugin: [plugins.md](../../docs/design/plugins.md); `plugin.json` is its manifest.

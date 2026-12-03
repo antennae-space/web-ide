@@ -98,6 +98,8 @@ Use the same start, wait and stop steps as for [ACP delegation](#delegate-to-the
 
 With an Assistant grant, a Supervisor can inspect ACP delegations with `assistant_list` and `assistant_read`. Use a `cwd` in the granted project or worktree. Both tools show the parent ACP session ID and the saved turn ID and state when available. The delegation is read-only for the Supervisor.
 
+To continue a failed or cancelled delegation, call `assistant_resume` with its `chat` and `turn` IDs from `assistant_wait`. Use the owning credential and the same project or worktree. The result gives a new `turn` ID for `assistant_wait`. In the IDE, open the same conversation and click **Resume**. If the first step failed, click **Retry**. After a pod restart, the transcript shows interrupted tools and retains completed results.
+
 With the same grant, a Supervisor reads and steers conversations with a current Kanban link in its granted project or worktree. Use `assistant_list` to list them, `assistant_read` to read a transcript, and `assistant_send` to send a message. The conversation keeps its existing tool set and user-approved shell permissions. The access works for a conversation started in the IDE, by a Developer over MCP, and after a pod restart.
 
 `assistant_read` and `agent_read` select a transcript window with `last` (the number of entries to keep) and `offset` (the number of newest entries to skip). If the reply gives a `byte_offset`, pass it with the same arguments to read the rest of that window. Join the text from each reply without the byte continuation notes. Use the older-entry `offset` after you finish the window and reset `byte_offset` to zero. Read a settled transcript to keep the window stable between requests.
