@@ -85,10 +85,16 @@ type Chat struct {
 // The current turn and its state are saved with the transcript.
 type Delegation struct {
 	Parent string `json:"parent,omitempty"`
-	Turn   string `json:"turn"`
-	From   int    `json:"from"`
-	State  string `json:"state"`
-	Error  string `json:"error,omitempty"`
+	// SupervisorExecution is set only by an authenticated Supervisor launch in an explicit Assistant mode.
+	SupervisorExecution bool   `json:"supervisorExecution,omitempty"`
+	Turn                string `json:"turn"`
+	From                int    `json:"from"`
+	State               string `json:"state"`
+	Error               string `json:"error,omitempty"`
+}
+
+func (c *Chat) SupervisorExecution() bool {
+	return c.Delegation != nil && c.Delegation.Parent == "" && c.Delegation.SupervisorExecution
 }
 
 // EffortNote is a change of the reasoning effort for a local model, written into the history

@@ -198,6 +198,9 @@ func delegationSnapshot(c *engine.Chat) delegationResult {
 		if c.Approval != nil && res.Question == "" {
 			res.Question = "Approval is pending in the IDE."
 		}
+		if c.SupervisorExecution() && res.Question == "" && waitsForPlan(c) {
+			res.Question = "Plan approval is pending in the IDE."
+		}
 	case "completed", "failed":
 		for i := len(c.Messages) - 1; i >= max(0, d.From); i-- {
 			m := c.Messages[i]
@@ -220,6 +223,15 @@ func delegationSnapshot(c *engine.Chat) delegationResult {
 		}
 	}
 	return res
+}
+
+func waitsForPlan(c *engine.Chat) bool {
+	for i := len(c.Messages) - 1; i >= 0 && c.Messages[i].Role == "tool"; i-- {
+		if c.Messages[i].PlanState == "pending" {
+			return true
+		}
+	}
+	return false
 }
 
 func delegationWaiting(state string) bool {

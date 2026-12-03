@@ -60,7 +60,7 @@ func (s *A) registerRun(r *assistantRun, grant func() bool) error {
 		if grant != nil && !grant() {
 			return errMCPConversation
 		}
-		if !s.delegationModelConfigured(r.chat.Server, r.chat.Model) {
+		if !r.chat.SupervisorExecution() && !s.delegationModelConfigured(r.chat.Server, r.chat.Model) {
 			return i18n.New("this model is not configured for Assistant delegation")
 		}
 		for _, active := range s.assistants.runs {
@@ -485,14 +485,15 @@ func (s *A) systemPrompt(r *assistantRun, ref *runtimeRef, c *engine.Chat, tools
 	if c.MCPTextOnly {
 		return "Answer the request using the conversation. You have no tools or access to project files."
 	}
-	if c.Delegation != nil && !c.MCPDevelopment {
+	execution := c.SupervisorExecution()
+	if c.Delegation != nil && !c.MCPDevelopment && !execution {
 		return "Analyze the request using the conversation and the read-only file tools of this project. Return a concise answer. Use ask_user if you need input from the user."
 	}
-	if c.MCPProject != "" && !c.MCPDevelopment {
+	if c.MCPProject != "" && !c.MCPDevelopment && !execution {
 		return "Answer the request using the conversation. Use ask_user if you need input from the user."
 	}
 	var ctx *llm.Context
-	if !c.MCPDevelopment {
+	if !c.MCPDevelopment && !execution {
 		ctx = s.LLM.LoadContext(llm.Project{Root: ref.rt.Root, FS: ref.rt.FS, IdeDir: ref.rt.IdeDir})
 	}
 	// A compaction dropped the tool results that carried the instructions of the subfolders:
@@ -523,6 +524,9 @@ func (s *A) systemPrompt(r *assistantRun, ref *runtimeRef, c *engine.Chat, tools
 	text := engine.SystemPrompt(ctx, vars, tools, mode, ticket)
 	if c.MCPDevelopment {
 		return text + "\n\nRead AGENTS.md in the worktree if it exists. Use the tools offered for this worktree and ticket. Shell commands require the user's approval."
+	}
+	if execution {
+		return text + "\n\nRead AGENTS.md in the selected project or worktree if it exists. Use the tools offered for this conversation. Shell commands require the user's approval."
 	}
 	if tools && c.Agent != nil && c.Agent.Adopted {
 		text += "\n\n" + engine.AdoptedText

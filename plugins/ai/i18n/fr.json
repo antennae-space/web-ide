@@ -1,4 +1,5 @@
 {
+  "the plan is waiting for the user": "Le plan attend la réponse de l’utilisateur",
   "conversation is unavailable to this MCP credential": "La conversation est indisponible pour cet identifiant MCP",
   "Configure a server and model for sub-agents in Assistant settings": "Configurez un serveur et un modèle pour les sous-agents dans les réglages de l’assistant",
   "this model is not configured for Assistant delegation": "Ce modèle n’est pas configuré pour les délégations de l’assistant",

@@ -112,11 +112,11 @@ func (s *A) assistantMCPTools() []plugins.MCPTool {
 		},
 		{
 			Name:        "assistant_start",
-			Description: "Starts an Assistant conversation in the project of cwd. Supervisor and managed ACP callers start read-only analysis on the configured sub-agent model and receive chat and turn ids.",
+			Description: "Starts an Assistant conversation in the project of cwd.",
 			Props: map[string]any{
 				"message": message,
 				"title":   plugins.Str("Conversation title, optional"),
-				"mode":    plugins.Enum("Assistant mode, delegation allows analysis or plan only", "analysis", engine.Briefing, engine.Plan, engine.Build, engine.Orchestrator),
+				"mode":    plugins.Enum("Assistant mode", engine.Briefing, engine.Plan, engine.Build, engine.Orchestrator),
 				"server":  plugins.Str("Model server id, optional with model"),
 				"model":   plugins.Str("Model id, optional with server"),
 			},
@@ -134,12 +134,13 @@ func (s *A) startMCPConversation(ctx context.Context, sc plugins.MCPScope, raw j
 	if strings.TrimSpace(a.Message) == "" {
 		return "", i18n.New("message is empty")
 	}
-	if sc.BoundedAssistant() {
+	execution := sc.Supervisor && sc.ACPParent == "" && a.Mode != "" && a.Mode != "analysis"
+	if sc.BoundedAssistant() && (len(a.Message) > delegationPromptBytes || len(a.Title) > delegationPromptBytes) {
+		return "", i18n.New("Assistant delegation input exceeds 16 KiB")
+	}
+	if sc.BoundedAssistant() && !execution {
 		if a.Mode != "" && a.Mode != "analysis" && a.Mode != engine.Plan {
 			return "", i18n.New("Assistant delegation requires analysis mode")
-		}
-		if len(a.Message) > delegationPromptBytes || len(a.Title) > delegationPromptBytes {
-			return "", i18n.New("Assistant delegation input exceeds 16 KiB")
 		}
 		server, model, err := s.delegationModel(ctx, a.Server, a.Model)
 		if err != nil {
@@ -161,9 +162,7 @@ func (s *A) startMCPConversation(ctx context.Context, sc plugins.MCPScope, raw j
 		return "", i18n.Errorf("unknown mode: %s", a.Mode)
 	}
 	if a.Server == "" && a.Model == "" {
-		view := s.LLM.View()
-		a.Server, _ = view["server"].(string)
-		a.Model, _ = view["model"].(string)
+		a.Server, a.Model = s.LLM.Default()
 	}
 	if a.Server == "" || a.Model == "" {
 		return "", i18n.New("Choose a server and a model")
@@ -173,6 +172,13 @@ func (s *A) startMCPConversation(ctx context.Context, sc plugins.MCPScope, raw j
 	}
 	c := &engine.Chat{MCPOwner: sc.Identity, MCPProject: sc.Here.ID, ID: assistant.NewID(), Title: strings.TrimSpace(a.Title), Mode: a.Mode, Server: a.Server, Model: a.Model}
 	c.AddUser(&engine.Message{Role: "user", Content: assistant.String(a.Message), Display: a.Message, Author: assistant.AuthorMCP})
+	if execution {
+		c.Delegation = &engine.Delegation{SupervisorExecution: true}
+		if err := s.startMCPDelegation(sc, c, 0); err != nil {
+			return "", err
+		}
+		return delegationText(sc, c, "running"), nil
+	}
 	if err := s.startRun(chatLocOf(sc.Root), sc.Root.ID, sc.Here.ID, sc.Lang, c, 0); err != nil {
 		return "", err
 	}
@@ -222,6 +228,7 @@ func (s *A) mcpChatAllowed(sc plugins.MCPScope, c *engine.Chat) bool {
 func mcpChatAllowedIn(sc plugins.MCPScope, c *engine.Chat, project string) bool {
 	if c.Delegation != nil || sc.ACPParent != "" {
 		return c.Delegation != nil && sc.BoundedAssistant() && c.Delegation.Parent == sc.ACPParent &&
+			(!c.SupervisorExecution() || sc.Supervisor) &&
 			c.MCPOwner == sc.Identity && c.MCPProject == sc.Here.ID && project == c.MCPProject &&
 			sc.AllowsProject != nil && sc.AllowsProject(project, sc.Root.ID) &&
 			sc.RefreshDelegationGrant != nil && sc.RefreshDelegationGrant()

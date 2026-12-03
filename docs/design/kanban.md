@@ -190,7 +190,7 @@ The pod authenticates each `POST /mcp` request with a separate MCP bearer. The g
 | Read a linked ACP transcript | — | Yes |
 | Start or steer an ACP session | Yes | — |
 | Start a ticket-linked Assistant development in a prepared worktree | — | With an Assistant grant |
-| Use the Assistant | With a grant, own read-only delegations | With a grant, scoped conversations and user questions |
+| Use the Assistant | With a grant, own delegations in read-only analysis or an explicit Assistant mode | With a grant, scoped conversations and user questions |
 | Inspect an ACP Assistant delegation | With an Assistant grant for its project or worktree | Only the owning ACP session |
 | Wait for or stop an Assistant delegation | Only the owning Supervisor credential | Only the owning ACP session |
 | Invoke other external plugin tools | — | With an explicit plugin and tool grant |
@@ -201,11 +201,17 @@ The pod resolves `cwd` once and uses the resulting project and worktree for disp
 
 Each managed Developer bearer belongs to one ACP session and its exact registered project or worktree. The pod stores the bearer under `mcp-sessions/<project>/<session>` in its data folder and reuses it on a normal ACP reload. Closing the session removes the bearer. Removing that credential file revokes the bearer. Set `disableManagedMcp` in the pod configuration and restart to turn off managed credentials.
 
+### Supervisor Assistant execution
+
+The Supervisor with an Assistant grant can request `briefing`, `plan`, `build` or `orchestrator` in `assistant_start`. The pod uses the normal Assistant model selection and mode policies with a tool set scoped to the project of `cwd`. It allows directory and file reads, Build edits and shell commands in that project. Direct file tools exclude project metadata, symlinks and other projects and worktrees. Shell commands use the normal Assistant runner and require IDE approval because a shell can reach files outside its working directory. Plans and Orchestrator action cards use the existing IDE controls.
+
+The Supervisor can read its own conversations in the selected project, query its ticket in a worktree and propose actions for that ticket. In the main project it can query project tickets and propose actions for them. The user must click an action card to act on it. The delegation cannot start another conversation or a sub-agent, use global instructions, or dispatch plugin and host tools. MCP discovery lists the modes available to the authenticated caller.
+
 ### ACP Assistant delegation
 
-`assistant_start` defaults to read-only analysis for a Supervisor with an Assistant grant or a managed ACP Developer. These callers can select analysis or Plan mode. The Assistant can list directories, read files in the selected project or worktree and ask the user a question. `kanban_develop` starts a Build conversation for a ticket in the session's prepared worktree. The development reservation covers the whole worktree, including steps of the same lineage. The existing shell approval flow applies.
+`assistant_start` defaults to read-only analysis for a Supervisor with an Assistant grant or a managed ACP Developer. A managed ACP Developer can use `analysis` or its `plan` alias. The Assistant can list directories, read files in the selected project or worktree and ask the user a question. `kanban_develop` starts a Build conversation for a ticket in the session's prepared worktree. The development reservation covers the whole worktree, including steps of the same lineage. The existing shell approval flow applies.
 
-The configured sub-agent server and model in `llm.json` supply the default for the pod and its worktrees. When the sub-agent server and model are unset, the pod uses the last Assistant selection if its model is listed on a server marked *Available to sub-agents*. An explicit alternative must also be listed on a server with that setting. The model must support chat.
+For read-only analysis and managed ACP development, the configured sub-agent server and model in `llm.json` supply the default for the pod and its worktrees. When the sub-agent server and model are unset, the pod uses the last Assistant selection if its model is listed on a server marked *Available to sub-agents*. An explicit alternative must also be listed on a server with that setting. The model must support chat.
 
 The pod gives each caller one executing turn per project and uses the model server's shared concurrency slots. A prompt can contain up to 16 KiB and an answer, error or question returned by the wait can contain up to 8 KiB. Delegated turns use the normal Assistant execution, context compaction and model output settings. A compaction uses the same approved model or an approved alternative. The pod checks the caller's grant again before model and tool calls.
 

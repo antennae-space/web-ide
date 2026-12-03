@@ -92,7 +92,9 @@ With a Developer credential that has this grant, use `kanban_develop` to start a
 
 The Assistant can read and edit files in the worktree and update the linked ticket. Approve shell commands in the IDE.
 
-A Supervisor can start read-only analysis with `assistant_start`. Use the same start, wait and stop steps as for [ACP delegation](#delegate-to-the-assistant-from-an-acp-session). The delegation belongs to the Supervisor credential and the exact project selected by `cwd`. The Assistant can ask the user questions in the IDE.
+A Supervisor with an Assistant grant can use `assistant_start` with an explicit mode of `briefing`, `plan`, `build` or `orchestrator`. The turn uses the Assistant's selected chat model unless you supply a server and model. Omit the mode or use `analysis` for read-only analysis on the configured sub-agent model.
+
+Use the same start, wait and stop steps as for [ACP delegation](#delegate-to-the-assistant-from-an-acp-session). Use the same `cwd` project or worktree throughout the turn. Use Build for project edits and Orchestrator for action cards. When a plan, command or action card needs approval, open the conversation and respond in the IDE. For a merge or release request, review the shell command before you approve it.
 
 With an Assistant grant, a Supervisor can inspect ACP delegations with `assistant_list` and `assistant_read`. Use a `cwd` in the granted project or worktree. Both tools show the parent ACP session ID and the saved turn ID and state when available. The delegation is read-only for the Supervisor.
 
