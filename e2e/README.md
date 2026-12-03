@@ -26,6 +26,7 @@ flowchart LR
 
 - `agent` [ai]: Assistant, features of the assistant: system prompt built from the editable template
 - `agents` [ai]: Agents tool: ACP sessions with the fake agent of e2e/bin (claude-agent-acp): opened from the launcher, a prompt streams thought
+  - #361: the main project shows a live session from an unattached worktree in Agents and the Explorer. The thread catches up after reconnect. The session keeps one row after attachment.
 - `chat` [ai]: Assistant, conversation features: side bar order, Ctrl+click on @file
 - `commands` [exec]: Saved commands of the project: launcher of the empty Console and panel under ▶ (grid of tiles, groups by flag, keyboard), modal list + detail (bash editor)
 - `deskconsoles` [exec]: Consoles on desks (#197, #198): each desk lists the consoles opened on it (after a reload too), *Move to desk* from the tab menu keeps the console running, removing a desk lists its consoles in the confirmation and ends them (a new desk 2 finds none), a desk with nothing running gets the plain question; the root Terminals and tasks of the Explorer (#240) lists the consoles of every desk with their desk tag, a double click shows one, an ended one is dimmed with its code, Close in its menu closes it

@@ -66,6 +66,15 @@ func (r *agentParts) list() []*agentsPart {
 	return out
 }
 
+func (r *agentParts) manager(project string) *acp.Manager {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if p := r.open[project]; p != nil {
+		return p.m
+	}
+	return nil
+}
+
 // devReserve keeps one active development per worktree, owned by an Assistant conversation
 // or an ACP session.
 type devReserve struct {
@@ -113,7 +122,13 @@ func (s *A) agentsOf(rt *runtime.Runtime) *acp.Manager {
 		}
 		p.m = acp.NewManager(acp.Deps{Keeper: s.Keeper, Owner: rt.P.ID, Dir: s.Store.Path("agents", rt.P.ID), Root: rt.Root,
 			Catalog: acp.Catalog{Dir: s.Store.Path("acp")}, Version: s.Version, Command: s.testAgentCommand,
-			MCP: func(session string) []acp.MCPServer { return s.agentsMCP(rt.P.ID, session) }, Emit: rt.Emit,
+			MCP: func(session string) []acp.MCPServer { return s.agentsMCP(rt.P.ID, session) },
+			Emit: func(event string, data any) {
+				if event == "agents.changed" {
+					data = ownedAgent(&rt.P, data.(acp.Info))
+				}
+				rt.Emit(event, data)
+			},
 			BeforePrompt: func(info acp.Info) error {
 				if info.Ticket != 0 || rt.P.Parent != "" {
 					return s.reserveDevelopment(rt.P.ID, info.Ticket, info.ID)
@@ -287,7 +302,7 @@ func (s *A) developTicket(project, agent string, t caps.TicketBrief) (caps.Agent
 		s.devReserve.release(key, id)
 		return caps.AgentSession{}, false, err
 	}
-	s.pod.Emit(project, "agents.created", info)
+	s.pod.Emit(project, "agents.created", ownedAgent(&rt.P, info))
 	return sessionOf(info), true, nil
 }
 

@@ -57,6 +57,7 @@ function agentNode(s: AgentInfo): ExplorerNode {
     icon: 'sparkle',
     title: s.name,
     project: s.project,
+    worktree: s.worktree,
     badge: badge && t(badge),
     children: s.files?.length ? () => fileNodes(s.files) : undefined,
     open: () => {

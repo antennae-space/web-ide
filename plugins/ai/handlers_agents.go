@@ -27,13 +27,37 @@ func (s *A) registerAgents() {
 			return f(ctx, c, rt, m, p)
 		}
 	}
-	withSession := func(f func(s *acp.Session, p json.RawMessage) (any, error)) handler {
-		return withAgents(func(ctx context.Context, c *Client, rt *runtime.Runtime, m *acp.Manager, p json.RawMessage) (any, error) {
-			a, err := bind[struct{ ID string }](p)
+	withOwner := func(f func(m *acp.Manager, id string, p json.RawMessage) (any, error)) handler {
+		return func(ctx context.Context, c *Client, p json.RawMessage) (any, error) {
+			a, err := bind[struct{ ID, Project string }](p)
 			if err != nil {
 				return nil, err
 			}
-			sess, err := m.Get(a.ID)
+			rt, err := c.runtime()
+			if err != nil {
+				return nil, err
+			}
+			if a.Project != "" && a.Project != rt.P.ID {
+				owner, ok := s.Projects.Get(a.Project)
+				if !ok || owner.Parent != rt.P.ID || owner.Type != "local" ||
+					rt.P.Parent != "" || c.call.Window == nil || c.call.Window.Home() != rt.P.ID {
+					return nil, i18n.New("agent session not found")
+				}
+				rt, err = s.pod.Runtime(owner.ID)
+				if err != nil {
+					return nil, err
+				}
+			}
+			m := s.agentsOf(rt)
+			if m == nil {
+				return nil, i18n.New("agents run on local projects only")
+			}
+			return f(m, a.ID, p)
+		}
+	}
+	withSession := func(f func(s *acp.Session, p json.RawMessage) (any, error)) handler {
+		return withOwner(func(m *acp.Manager, id string, p json.RawMessage) (any, error) {
+			sess, err := m.Get(id)
 			if err != nil {
 				return nil, err
 			}
@@ -60,7 +84,17 @@ func (s *A) registerAgents() {
 		return catalog().List(), nil
 	})
 	s.handle("agents.list", withAgents(func(ctx context.Context, c *Client, rt *runtime.Runtime, m *acp.Manager, p json.RawMessage) (any, error) {
-		return m.List(), nil
+		list := []agentInfo{}
+		for _, info := range m.List() {
+			list = append(list, ownedAgent(&rt.P, info))
+		}
+		return list, nil
+	}))
+	s.handle("agents.family", withAgents(func(ctx context.Context, c *Client, rt *runtime.Runtime, m *acp.Manager, p json.RawMessage) (any, error) {
+		if rt.P.Parent != "" || c.call.Window == nil || c.call.Window.Home() != rt.P.ID {
+			return nil, i18n.New("agent session not found")
+		}
+		return s.agentList(s.agentProjects(rt.P.ID, func(string) bool { return true }), true), nil
 	}))
 	s.handle("agents.create", withAgents(func(ctx context.Context, c *Client, rt *runtime.Runtime, m *acp.Manager, p json.RawMessage) (any, error) {
 		a, err := bind[struct{ Agent string }](p)
@@ -68,10 +102,11 @@ func (s *A) registerAgents() {
 			return nil, err
 		}
 		info, err := m.Create(a.Agent, "")
+		owned := ownedAgent(&rt.P, info)
 		if err == nil {
-			c.call.EmitOthers("agents.created", info)
+			c.call.EmitOthers("agents.created", owned)
 		}
-		return info, err
+		return owned, err
 	}))
 	s.handle("agents.get", withSession(func(sess *acp.Session, p json.RawMessage) (any, error) {
 		info, entries := sess.Thread()
@@ -152,11 +187,7 @@ func (s *A) registerAgents() {
 	s.handle("agents.restart", withSession(func(sess *acp.Session, p json.RawMessage) (any, error) {
 		return nil, sess.Restart()
 	}))
-	s.handle("agents.close", withAgents(func(ctx context.Context, c *Client, rt *runtime.Runtime, m *acp.Manager, p json.RawMessage) (any, error) {
-		a, err := bind[struct{ ID string }](p)
-		if err != nil {
-			return nil, err
-		}
-		return nil, m.Close(a.ID)
+	s.handle("agents.close", withOwner(func(m *acp.Manager, id string, p json.RawMessage) (any, error) {
+		return nil, m.Close(id)
 	}))
 }

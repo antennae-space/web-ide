@@ -1,4 +1,4 @@
-// State of the Agents tool: the ACP sessions of the worktrees of the window (plugins/ai/acp),
+// State of the Agents tool: the ACP sessions of the project and its worktrees (plugins/ai/acp),
 // their threads loaded when a tab is shown and kept up to date by the events of the pod.
 import { createEffect, createRoot, createSignal, on } from 'solid-js'
 import { createStore, produce, reconcile } from 'solid-js/store'
@@ -48,8 +48,9 @@ export interface AgentInfo {
   /** Follow mode: the file of each edit of the agent opens in the editor. */
   follow?: boolean
   seq: number
-  /** Worktree the session runs in (set by the page). */
-  project?: string
+  /** Registered project that owns the session. */
+  project: string
+  worktree?: { title: string; ticket?: number }
 }
 
 /** The state of a session, in the words of the tool (tabs, panel, menus). */
@@ -145,84 +146,131 @@ export { threads }
 
 export const projectOf = (id: string) => sessions().find((s) => s.id === id)?.project
 
-function upsert(info: AgentInfo, project?: string) {
+const sessionOrder = (a: AgentInfo, b: AgentInfo) => a.started - b.started || a.id.localeCompare(b.id)
+let snapshotChanges: Map<string, AgentInfo | null> | undefined
+
+function upsert(info: AgentInfo) {
   setSessions((l) => {
     const i = l.findIndex((s) => s.id === info.id)
-    if (i < 0) return [...l, { ...info, project }]
-    if (info.seq < l[i].seq) return l
+    if (i >= 0 && (info.project !== l[i].project || info.seq < l[i].seq)) return l
+    snapshotChanges?.set(info.id, info)
+    if (i < 0) return [...l, info].sort(sessionOrder)
     const next = [...l]
-    next[i] = { ...info, project: l[i].project }
+    next[i] = info
     return next
   })
 }
 
-/** Sessions of a worktree of the window (its project by default). */
-function setList(list: AgentInfo[], pid = home()?.id) {
-  setSessions((l) => [...l.filter((s) => s.project !== pid), ...list.map((s) => ({ ...s, project: pid }))])
-  if (pid === home()?.id) {
+export async function refreshAgents() {
+  const p = home()
+  if (!p) return
+  const changes = (snapshotChanges = new Map())
+  try {
+    // Worktree windows keep the scope of their attachments. A main project window has
+    // one snapshot, which already includes its attached as well as unattached worktrees.
+    const list = p.parent
+      ? (await Promise.all(attachedIds().map((id) => requestIn<AgentInfo[]>(id, 'agents.list')))).flat()
+      : await requestIn<AgentInfo[]>(p.id, 'agents.family')
+    if (snapshotChanges !== changes || home()?.id !== p.id) return
+    const byId = new Map<string, AgentInfo>()
+    for (const info of list) if (!byId.has(info.id)) byId.set(info.id, info)
+    for (const [id, info] of changes) {
+      const saved = byId.get(id)
+      if (!info) byId.delete(id)
+      else if (!saved || (saved.project === info.project && saved.seq <= info.seq)) byId.set(id, info)
+    }
+    setSessions([...byId.values()].sort(sessionOrder))
     listed = true
     seed()
+    for (const id of Object.keys(threads)) {
+      if (byId.has(id)) void loadThread(id).catch(() => {})
+      else setThreads(produce((t) => delete t[id]))
+    }
+  } catch {
+    // The next open or reconnect refreshes the snapshot.
+  } finally {
+    if (snapshotChanges === changes) snapshotChanges = undefined
   }
 }
 
-export async function refreshAgents() {
-  for (const pid of attachedIds()) await requestIn<AgentInfo[]>(pid, 'agents.list').then((l) => setList(l, pid), () => {})
-  for (const id of Object.keys(threads)) void loadThread(id)
-}
-
-/** Follows the worktrees attached to the window: their sessions join the list (once, at the activation). */
+/** Keep the session list in sync with the window's project and worktrees. */
 export function watchAgents() {
   // Another desk shown: its sessions of before, if any (desk 1).
   createRoot(() => createEffect(on(() => api.desks.current(), () => listed && seed(), { defer: true })))
   createRoot(() =>
-    createEffect(
-      on(
-        () => attachedIds(),
-        (ids, prev) => {
-          for (const pid of ids) if (!prev?.includes(pid)) requestIn<AgentInfo[]>(pid, 'agents.list').then((l) => setList(l, pid), () => {})
-          for (const pid of prev ?? []) if (!ids.includes(pid)) setList([], pid)
-        },
-      ),
-    ),
+    createEffect(on(() => home()?.id, () => {
+      listed = false
+      snapshotChanges = undefined
+      setSessions([])
+      setThreads(reconcile({}))
+      loadingThreads.clear()
+    }, { defer: true })),
+  )
+  createRoot(() =>
+    createEffect(on(() => home()?.parent && attachedIds(), (ids) => {
+      if (ids) void refreshAgents()
+    }, { defer: true })),
   )
 }
 
+// A snapshot can cross a push on the wire. Replay entries received during the load.
+type ThreadEvent = { id: string; seq: number; index: number } & ({ entry: Entry } | { text: string })
+const loadingThreads = new Map<string, ThreadEvent[]>()
+
 export async function loadThread(id: string) {
-  const r = await requestIn<{ info: AgentInfo; entries: Entry[] }>(projectOf(id), 'agents.get', { id })
-  upsert(r.info)
-  setThreads(id, reconcile({ seq: r.info.seq, entries: r.entries ?? [] }))
+  const owner = sessions().find((s) => s.id === id)
+  if (!owner) return
+  const received: ThreadEvent[] = []
+  loadingThreads.set(id, received)
+  try {
+    const r = await call<{ info: AgentInfo; entries: Entry[] }>(id, 'agents.get')
+    if (loadingThreads.get(id) !== received || projectOf(id) !== owner.project) return
+    upsert({ ...r.info, project: owner.project, worktree: owner.worktree })
+    setThreads(id, reconcile({ seq: r.info.seq, entries: r.entries ?? [] }))
+    for (const event of received) applyThreadEvent(event)
+  } finally {
+    if (loadingThreads.get(id) === received) loadingThreads.delete(id)
+  }
 }
 
-onPod('agents.created', (info: AgentInfo, from) => upsert(info, from ?? home()?.id))
-onPod('agents.changed', (info: AgentInfo, from) => upsert(info, from ?? home()?.id))
-onPod('agents.closed', (e: { id: string }) => {
-  setSessions((l) => l.filter((s) => s.id !== e.id))
-  setThreads(produce((t) => delete t[e.id]))
-  if (deskOf().get().open.includes(e.id)) hideAgent(e.id)
+onPod('projects.changed', () => {
+  if (home() && !home()?.parent) void refreshAgents()
 })
-// An event older than the thread loaded is already in it.
-onPod('agents.entry', (e: { id: string; seq: number; index: number; entry: Entry }) => {
+onPod<AgentInfo>('agents.created', upsert)
+onPod<AgentInfo>('agents.changed', upsert)
+onPod('agents.closed', (e: { id: string }, from) => {
+  const owner = projectOf(e.id)
+  if (owner && owner !== from) return
+  snapshotChanges?.set(e.id, null)
+  setSessions((l) => l.filter((s) => s.id !== e.id))
+  loadingThreads.delete(e.id)
+  setThreads(produce((t) => delete t[e.id]))
+  if (home() && deskOf().get().open.includes(e.id)) hideAgent(e.id)
+})
+
+function applyThreadEvent(e: ThreadEvent) {
   const th = threads[e.id]
   if (!th || e.seq <= th.seq) return
   setThreads(e.id, produce((t) => {
+    if ('entry' in e) t.entries[e.index] = e.entry
+    else if (t.entries[e.index]) t.entries[e.index].text = (t.entries[e.index].text ?? '') + e.text
+    else return
     t.seq = e.seq
-    t.entries[e.index] = e.entry
   }))
-})
-onPod('agents.append', (e: { id: string; seq: number; index: number; text: string }) => {
-  const th = threads[e.id]
-  if (!th || e.seq <= th.seq || !th.entries[e.index]) return
-  setThreads(e.id, produce((t) => {
-    t.seq = e.seq
-    t.entries[e.index].text = (t.entries[e.index].text ?? '') + e.text
-  }))
-})
+}
+function receiveThreadEvent(e: ThreadEvent, from?: string) {
+  if (projectOf(e.id) !== from) return
+  loadingThreads.get(e.id)?.push(e)
+  applyThreadEvent(e)
+}
+onPod('agents.entry', receiveThreadEvent)
+onPod('agents.append', receiveThreadEvent)
 
 // Follow mode: an edit done opens its file, once per tool call, in the windows showing the session.
 const followed = new Set<string>()
-onPod('agents.entry', (e: { id: string; entry: Entry }) => {
+onPod('agents.entry', (e: { id: string; entry: Entry }, from) => {
   const x = e.entry
-  if (x.kind !== 'tool' || x.status !== 'completed' || !sessions().find((s) => s.id === e.id)?.follow) return
+  if (x.kind !== 'tool' || x.status !== 'completed' || !sessions().find((s) => s.id === e.id && s.project === from)?.follow) return
   const paths = x.locations?.length ? x.locations : (x.content ?? []).filter((c) => c.type === 'diff' && c.path).map((c) => c.path!)
   if (!paths.length || (x.toolKind !== 'edit' && !x.content?.some((c) => c.type === 'diff'))) return
   const key = `${e.id}:${x.toolId}`
@@ -233,7 +281,14 @@ onPod('agents.entry', (e: { id: string; entry: Entry }) => {
 
 // ---------- actions ----------
 
-const call = <T = unknown>(id: string, method: string, params: Record<string, unknown> = {}) => requestIn<T>(projectOf(id), method, { id, ...params })
+const call = <T = unknown>(id: string, method: string, params: Record<string, unknown> = {}) => {
+  const owner = projectOf(id)
+  if (!owner) return Promise.reject(new Error(t('agent session not found')))
+  const p = home()
+  return p?.parent
+    ? requestIn<T>(owner, method, { id, ...params })
+    : requestIn<T>(p?.id, method, { id, project: owner, ...params })
+}
 
 /** A piece of a prompt besides its text: an image (base64) or the text of a file. */
 export interface AgentPart {
@@ -251,12 +306,13 @@ export const cancelAgent = (id: string) => call(id, 'agents.cancel')
 export const answerAgent = (id: string, index: number, option: string) => call(id, 'agents.answer', { index, option })
 export const configAgent = (id: string, config: string, value: string) => call(id, 'agents.config', { config, value })
 export const followAgent = (id: string, value: boolean) => call(id, 'agents.follow', { value })
+export const autoOpenAgent = (id: string, value: boolean | null) => call(id, 'agents.autoOpen', { value })
 export const restartAgent = (id: string) => call(id, 'agents.restart')
 export const closeAgent = (id: string) => call(id, 'agents.close')
 
 export async function createAgent(agent: string, project = home()?.id) {
   const info = await requestIn<AgentInfo>(project, 'agents.create', { agent })
-  upsert(info, project)
+  upsert(info)
   setActive(info.id)
   return info
 }

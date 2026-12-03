@@ -13,7 +13,7 @@ const fs = require('fs')
 const http = require('http')
 const path = require('path')
 const { execSync } = require('child_process')
-const { run, openProject, assert, mcp, OUT, WS, installOfficial, inFrames } = require('../../../e2e/common.cjs')
+const { run, openProject, assert, mcp, mcpToken, OUT, WS, installOfficial, inFrames } = require('../../../e2e/common.cjs')
 
 const tab = '[data-testid=agent-tab]'
 const state = (page) => page.getAttribute(tab, 'data-state')
@@ -514,6 +514,25 @@ run(async ({ page }) => {
   const started = JSON.stringify(await mcp('kanban_start', { id: n }))
   const wt = started.match(/project\/([\w-]+-t\d+)/)?.[1]
   assert(wt, 'ticket started in a worktree: ' + started.slice(0, 300))
+  const mainPage = await page.context().newPage()
+  let connection
+  let offline = false
+  let attaches = 0
+  await mainPage.routeWebSocket('**/ws', (ws) => {
+    if (offline) return ws.close()
+    connection = ws
+    const server = ws.connectToServer()
+    ws.onMessage((msg) => {
+      if (JSON.parse(msg).method === 'project.attach') attaches++
+      server.send(msg)
+    })
+  })
+  await mainPage.goto(home)
+  await mainPage.waitForSelector('.menubar')
+  if (!(await mainPage.isVisible('.explorer'))) await mainPage.click('.rail-left .rail-btn[title^="Explorer"]')
+  if (!(await mainPage.isVisible('.agents-panel'))) await mainPage.click('.rail-btn[data-id=agents]')
+  await mainPage.waitForSelector('[data-testid=agents-launcher]')
+
   await page.goto(home.replace(/\/project\/[^/]+$/, '/project/' + wt))
   await page.waitForSelector('.menubar')
   if (!(await page.isVisible('[data-testid=agents-launcher]'))) await page.click('.rail-btn[data-id=agents]')
@@ -527,6 +546,44 @@ run(async ({ page }) => {
   assert((await page.textContent('[data-testid=agent-topbar] [data-testid=ai-role]')).trim().length > 0, 'the role on the ticket in the bar')
   await page.waitForFunction((n) => (document.querySelector('[data-testid=agent-gentime]')?.title ?? '').includes(`Ticket #${n}: `), n)
 
+  // The main window receives the child session and its thread without attaching the worktree.
+  const chip = `[data-testid=worktree-chip]:text-is("#${n}")`
+  const mainRow = mainPage.locator(`[data-testid=agent-session-row]:has(${chip})`)
+  const mainNode = mainPage.locator(`${sessionNode}:has(${chip})`)
+  await mainNode.waitFor()
+  await mainPage.getByTestId('agent-sessions-open').click()
+  await mainRow.locator('.agent-session-open').click()
+  await mainPage.waitForSelector('[data-testid=agent-user]:has-text("hello")')
+  await prompt(mainPage, 'slow family fixture')
+  await mainPage.waitForSelector('[data-testid=agent-message]:has-text("tick 2")')
+  await page.waitForSelector('[data-testid=agent-user]:has-text("slow family fixture")')
+  assert(attaches === 0, 'the main window lists, opens and prompts the child session with its worktree unattached')
+
+  // Make a turn while the main window is disconnected. Its thread catches up on reconnect.
+  const supervisor = mcpToken('supervisor')
+  const listed = (await mcp('agent_list', {}, supervisor)).result.content[0].text
+  const session = listed.match(new RegExp(`^- id (\\S+) .*?\\| project ${wt} \\|`, 'm'))?.[1]
+  assert(session, 'MCP from the main folder lists the session with its owner')
+  offline = true
+  await connection.close()
+  assert(!(await mcp('agent_stop', { session }, supervisor)).result.isError, 'MCP from the main folder stops the turn')
+  await waitState(page, 'ready')
+  await prompt(page, 'sent during disconnect')
+  await page.waitForSelector('[data-testid=agent-user]:has-text("sent during disconnect")')
+  await waitState(page, 'ready')
+  offline = false
+  await mainPage.waitForSelector('[data-testid=agent-user]:has-text("sent during disconnect")', { timeout: 15000 })
+  await mainPage.getByTestId('agent-sessions-open').click()
+  assert(await mainRow.count() === 1 && await mainNode.count() === 1 && attaches === 0, 'reconnect restores one row and one Explorer node for the unattached session')
+  await mainPage.getByTestId('agent-sessions-close').click()
+
+  // Attaching by opening the Explorer node keeps the very same session and its row.
+  mainPage.once('dialog', (d) => d.accept())
+  await mainNode.dblclick()
+  await mainPage.waitForSelector(`[data-testid=worktree-banner]:has-text("Ticket #${n}")`)
+  await mainPage.getByTestId('agent-sessions-open').click()
+  assert(await mainRow.count() === 1, 'attaching the worktree keeps one row for its session')
+
   // The panel of the worktree: its session with its ticket, and a Stop that reaches the other project.
   await openPanel()
   const rowW = await panelRows()
@@ -539,6 +596,8 @@ run(async ({ page }) => {
   await page.click('[data-testid=agent-sessions-stop]')
   await page.waitForSelector(`${panel} .agent-sessions-empty:has-text("No session for this project.")`)
   assert((await page.$$(tab)).length === 0, 'the session of the worktree is stopped from the panel')
+  await mainRow.waitFor({ state: 'detached' })
+  await mainPage.close()
   await closePanel()
   await page.reload()
   await page.waitForSelector('.menubar')

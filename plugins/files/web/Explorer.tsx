@@ -602,7 +602,7 @@ const worktreeName = (id: string) => api.project.basename(api.project.rootOf(id)
 /** Shows a node in its tool, after the switch to its worktree when the user agrees. */
 async function openNode(n: ExplorerNode) {
   if (n.project && n.project !== api.project.current()) {
-    if (!confirm(t('“{name}” is in the worktree {worktree}. Show this worktree?', { name: n.label, worktree: worktreeName(n.project) }))) return
+    if (!confirm(t('“{name}” is in the worktree {worktree}. Show this worktree?', { name: n.label, worktree: n.worktree?.title ?? worktreeName(n.project) }))) return
     await api.project.showWorktree(n.project)
   }
   if (n.path) await openAndFocus(n.path)
@@ -631,7 +631,7 @@ function NodeTags(props: { node: ExplorerNode }) {
             {worktreeName(props.node.project)}
           </span>
         ) : (
-          <WorktreeChip project={props.node.project} />
+          <WorktreeChip project={props.node.project} worktree={props.node.worktree} />
         ))}
     </>
   )

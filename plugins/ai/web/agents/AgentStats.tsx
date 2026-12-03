@@ -6,8 +6,8 @@ import { sessions } from './state'
 import { agentStats, fmtCost, fmtWork, periods, since, useAgentsTick, type Totals } from './stats'
 import { t } from '../plugin'
 
-/** The ticket of a session: the one it develops, else the one of its worktree (`<project>-t<n>`, as acp/stats.go). */
-export const ticketOf = (s?: { ticket?: number; project?: string }) => s?.ticket || Number(s?.project?.match(/-t(\d+)$/)?.[1] ?? 0)
+/** The ticket of a session: the one it develops, else the one of its worktree. */
+export const ticketOf = (s?: { ticket?: number; worktree?: { ticket?: number } }) => s?.ticket || s?.worktree?.ticket || 0
 
 function Tiles(props: { s: Totals; testid: string }) {
   const priced = () => props.s.turns - (props.s.unpriced ?? 0) > 0

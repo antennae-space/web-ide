@@ -35,7 +35,7 @@ export const capability = <K extends keyof Capabilities>(name: K) => api.use(nam
 
 // The window and its project.
 export const detached = () => api.window.detached()
-export const home = () => (api.project.id() ? { id: api.project.id()! } : undefined)
+export const home = () => api.project.home()
 export const project = () => api.project.info()
 export const root = () => api.project.root()
 export const relPath = (p: string) => api.project.relPath(p)

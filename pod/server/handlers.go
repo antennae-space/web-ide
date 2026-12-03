@@ -320,7 +320,7 @@ func (s *Server) openRuntime(id string, creds sshx.Creds) (*runtime.Runtime, err
 	if main, ok := s.Projects.Get(p.Parent); ok && p.Parent != "" {
 		deps.SettingsRoot = main.Path
 	}
-	rt, err := runtime.Open(*p, creds, deps, s.emitter(id))
+	rt, err := runtime.Open(*p, creds, deps, s.projectEmitter(id, p.Parent))
 	if err != nil {
 		return nil, err
 	}
