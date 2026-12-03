@@ -690,12 +690,13 @@ setScope((method, params) => {
 })
 
 /** Chip of a worktree on the tabs and consoles: its ticket (#12) or its branch; none for the main folder. */
-export function worktreeChip(id: string | undefined): { label: string; title: string; hue: number } | null {
+export function worktreeChip(id: string | undefined, worktree?: { title: string; ticket?: number }): { label: string; title: string; hue: number } | null {
   const p = id ? attached[id]?.project : undefined
-  if (!p?.parent) return null
+  const info = p?.parent ? { title: p.title || basename(attached[p.id].root), ticket: p.ticket } : worktree
+  if (!id || !info) return null
   let h = 0
-  for (const ch of p.id) h = (h * 31 + ch.charCodeAt(0)) >>> 0
-  return { label: p.ticket ? `#${p.ticket}` : p.title || basename(attached[id!].root), title: p.title, hue: h % 360 }
+  for (const ch of id) h = (h * 31 + ch.charCodeAt(0)) >>> 0
+  return { label: info.ticket ? `#${info.ticket}` : info.title, title: p?.title ?? info.title, hue: h % 360 }
 }
 
 /** Opens another worktree of the repository in the window (its files, consoles and git). */

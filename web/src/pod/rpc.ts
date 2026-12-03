@@ -19,7 +19,7 @@ export class RpcError extends Error {
 }
 
 type Pending = { resolve: (v: any) => void; reject: (e: any) => void; method: string }
-/** project: the project whose runtime sent the event (a worktree attached to the window, or its own). */
+/** project: the project whose runtime sent the event (the owner worktree for an ACP event). */
 type Handler = (data: any, project?: string) => void
 
 /**

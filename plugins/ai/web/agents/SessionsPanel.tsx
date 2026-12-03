@@ -1,5 +1,5 @@
 // Sessions panel of the Agents tool: every session of the project, on this desk, on another one
-// or in an attached worktree (docs/design/desks.md). Search, open one here, stop the selected
+// or in a worktree (docs/design/desks.md). Search, open one here, stop the selected
 // ones after a confirmation (#270). A stopped session goes from the panel, the tabs and the
 // Explorer: the pod emits agents.closed and state.ts drops it.
 import { createEffect, createMemo, createSignal, For, Show } from 'solid-js'
@@ -23,7 +23,7 @@ export async function stopSessions(list: AgentInfo[]) {
 }
 
 /** The ticket a row names itself: the chip of a worktree already shows the one of its project. */
-const ticketShown = (s: AgentInfo) => (s.ticket && !/-t\d+$/.test(s.project ?? '') ? s.ticket : 0)
+const ticketShown = (s: AgentInfo) => (s.ticket && s.ticket !== s.worktree?.ticket ? s.ticket : 0)
 
 export function SessionsPanel(props: { onClose: () => void }) {
   const [q, setQ] = createSignal('')
@@ -97,7 +97,7 @@ export function SessionsPanel(props: { onClose: () => void }) {
                   <Show when={ticketShown(s)}>
                     <span class="agent-session-ticket">#{ticketShown(s)}</span>
                   </Show>
-                  <WorktreeChip project={s.project} />
+                  <WorktreeChip project={s.project} worktree={s.worktree} />
                   <Show when={shown().some((x) => x.id === s.id)}>
                     <span class="agent-session-here" title={t('open on this desk')}>
                       <Icon name="locate" size={12} />

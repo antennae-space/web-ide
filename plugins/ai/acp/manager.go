@@ -455,6 +455,36 @@ func Purge(k *keeper.Client, owner, dir string) {
 	_ = os.RemoveAll(dir)
 }
 
+// SavedSessions reads session metadata without starting or adopting any process.
+func SavedSessions(dir string) []Info {
+	files, _ := os.ReadDir(dir)
+	var out []Info
+	for _, f := range files {
+		id, found := strings.CutSuffix(f.Name(), ".json")
+		if f.IsDir() || !found {
+			continue
+		}
+		var sv struct{ Info Info }
+		if data, err := os.ReadFile(filepath.Join(dir, f.Name())); err == nil && json.Unmarshal(data, &sv) == nil && id != "" && sv.Info.ID == id {
+			out = append(out, sv.Info)
+		}
+	}
+	return out
+}
+
+// SavedThread reads one session from disk without starting or adopting its process.
+func SavedThread(dir, id string) (Info, []Entry, bool) {
+	if !filepath.IsLocal(id) || filepath.Base(id) != id {
+		return Info{}, nil, false
+	}
+	var sv saved
+	data, err := os.ReadFile(filepath.Join(dir, id+".json"))
+	if err != nil || json.Unmarshal(data, &sv) != nil || sv.Info.ID != id {
+		return Info{}, nil, false
+	}
+	return sv.Info, sv.Entries, true
+}
+
 // Find reads the saved sessions of a project (open or not) for the one of a ticket.
 func Find(dir string, ticket int64) (Info, []Entry, bool) {
 	files, _ := filepath.Glob(filepath.Join(dir, "*.json"))

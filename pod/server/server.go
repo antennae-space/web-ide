@@ -1129,8 +1129,12 @@ func toRPCError(err error, lang string) *rpcError {
 	return &rpcError{Code: "error", Message: i18n.Translate(lang, err)}
 }
 
-// emitter returns the event function of a project runtime.
 func (s *Server) emitter(projectID string) runtime.Emit {
+	return s.projectEmitter(projectID, "")
+}
+
+// projectEmitter keeps the worktree's parent for closure events after unregistration.
+func (s *Server) projectEmitter(projectID, formerParent string) runtime.Emit {
 	return func(name string, data any, except string) {
 		// The questions of a session show in the windows of its root, a worktree's too.
 		if name == "questions.changed" {
@@ -1138,10 +1142,21 @@ func (s *Server) emitter(projectID string) runtime.Emit {
 			s.questionsChanged(projectID, asked)
 			return
 		}
+		// ACP sessions also appear in the main project's window, even while their
+		// worktree is unattached. Keep the owner in the event envelope.
+		var agentParent string
+		switch name {
+		case "agents.created", "agents.changed", "agents.closed", "agents.entry", "agents.append":
+			if p, ok := s.Projects.Get(projectID); ok {
+				agentParent = p.Parent
+			} else if name == "agents.closed" {
+				agentParent = formerParent
+			}
+		}
 		s.mu.Lock()
 		var targets []*Client
 		for c := range s.clients {
-			if c.sees(projectID) && c.id != except {
+			if c.id != except && (c.sees(projectID) || agentParent != "" && c.project == agentParent) {
 				targets = append(targets, c)
 			}
 		}

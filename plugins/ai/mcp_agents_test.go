@@ -443,8 +443,7 @@ func TestAgentWorktreeScope(t *testing.T) {
 		t.Fatalf("%d sessions started by refused calls", len(m.List()))
 	}
 
-	// A session id of another project is not found in the manager of cwd: the tools refuse it
-	// and change nothing of the session.
+	// A root-only grant cannot read or steer the session of its worktree.
 	text, err := callMCP(t, s, "agent_start", sc, map[string]any{"cwd": wt, "id": 1, "provider": "claude"})
 	if err != nil {
 		t.Fatal(err)
@@ -455,8 +454,10 @@ func TestAgentWorktreeScope(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitFor(t, "session ready", func() bool { return sess.Info().State == acp.Ready })
+	rootOnly := agentScope(t, s, main, main, true)
+	rootOnly.AllowsProject = func(here, _ string) bool { return here == main }
 	for _, name := range []string{"agent_read", "agent_send", "agent_stop"} {
-		_, err := callMCP(t, s, name, agentScope(t, s, main, main, true), map[string]any{"cwd": dir, "session": id, "message": "zzz out of scope"})
+		_, err := callMCP(t, s, name, rootOnly, map[string]any{"cwd": dir, "session": id, "message": "zzz out of scope"})
 		if err == nil || !strings.Contains(err.Error(), "agent session not found") {
 			t.Fatalf("%s with a session of another project: %v", name, err)
 		}
@@ -466,6 +467,50 @@ func TestAgentWorktreeScope(t *testing.T) {
 	}
 	if sess.Info().State != acp.Ready || len(sess.Info().Queue) != 0 {
 		t.Fatalf("the session changed: %+v", sess.Info())
+	}
+}
+
+func TestAgentFamilySavedSessions(t *testing.T) {
+	dir := t.TempDir()
+	s, main, child, _ := testAgents(t, dir, ticket1(dir), 1)
+	scope := agentScope(t, s, main, main, true)
+	save := func(project, id string, started, ticket int64) {
+		t.Helper()
+		if err := s.Store.WriteJSON("agents/"+project+"/"+id+".json", map[string]any{
+			"info":    acp.Info{ID: id, Started: started, Ticket: ticket, State: acp.Ready},
+			"entries": []acp.Entry{{Kind: "user", Text: "Transcript in " + project}},
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	save(main, "root-middle", 2, 1)
+	save(child, "child-first", 1, 1)
+	save(child, "child-other-ticket", 0, 2)
+
+	text, err := callMCP(t, s, "agent_list", scope, map[string]any{"ticket": 1, "limit": 1})
+	if err != nil || !strings.Contains(text, "id child-first") || !strings.Contains(text, "project "+child) ||
+		!strings.Contains(text, "(1 more session") || strings.Contains(text, "id root-middle") {
+		t.Fatalf("global filter, order and limit: %q, %v", text, err)
+	}
+	text, err = callMCP(t, s, "agent_read", scope, map[string]any{"session": "child-first"})
+	if err != nil || !strings.Contains(text, "Transcript in "+child) {
+		t.Fatalf("saved worktree transcript: %q, %v", text, err)
+	}
+	if s.agentParts.manager(main) != nil || s.agentParts.manager(child) != nil {
+		t.Fatal("reading saved sessions started a manager")
+	}
+
+	save(main, "child-first", 3, 1)
+	for _, name := range []string{"agent_read", "agent_send", "agent_stop"} {
+		_, err := callMCP(t, s, name, scope, map[string]any{"session": "child-first", "message": "ambiguous"})
+		if err == nil || !strings.Contains(err.Error(), "ambiguous") {
+			t.Fatalf("%s accepted an ambiguous id: %v", name, err)
+		}
+	}
+	scope.AllowsProject = func(here, _ string) bool { return here == main }
+	text, err = callMCP(t, s, "agent_read", scope, map[string]any{"session": "child-first"})
+	if err != nil || !strings.Contains(text, "Transcript in "+main) || strings.Contains(text, "Transcript in "+child) {
+		t.Fatalf("the ungranted worktree must not affect owner resolution: %q, %v", text, err)
 	}
 }
 

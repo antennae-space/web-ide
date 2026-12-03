@@ -187,6 +187,7 @@ export interface ExplorerNode {
   children?: () => ExplorerNode[]
   /** The worktree it belongs to: a chip at the right of the row when it is not the one shown, and a click asks before switching. */
   project?: string
+  worktree?: { title: string; ticket?: number }
   /** The desk it belongs to: a tag at the right of the row when it is not the desk shown. */
   desk?: number
   /** A short text at the right of the row (a state: paused, waiting). */

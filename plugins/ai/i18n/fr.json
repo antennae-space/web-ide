@@ -695,6 +695,7 @@
   "The assistant finished": "L'assistant a terminé",
   "The assistant needs you": "L'assistant a besoin de vous",
   "agent session not found": "session d'agent introuvable",
+  "agent session id is ambiguous in the MCP grant": "l’identifiant de session d’agent est ambigu dans le périmètre MCP",
   "agents run on local projects only": "les agents ne tournent que sur les projets locaux",
   "npm is not found: install Node.js first": "npm introuvable : installer Node.js d'abord",
   "%s cannot be installed by the IDE": "%s ne peut pas être installé par l'IDE",

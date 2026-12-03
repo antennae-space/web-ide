@@ -7,6 +7,7 @@ import { stickToEnd } from '../llm/stick'
 import {
   active,
   answerAgent,
+  autoOpenAgent,
   catalog,
   closeAgent,
   hideAgent,
@@ -38,7 +39,7 @@ import { ViewSwitch, type View } from '../llm/ViewSwitch'
 import { prefs, savePrefs, setPrefs } from '../llm/state'
 import { UserAttachments } from './UserAttachments'
 import './agents.css'
-import { contextMenu, detached, EmptyState, errorToast, formAnswerText, HelpLink, Icon, openFile, project, QuestionForm, relPath, requestIn, showsQuestions, t, WorktreeChip } from '../plugin'
+import { contextMenu, detached, EmptyState, errorToast, formAnswerText, HelpLink, home, Icon, openFile, project, QuestionForm, relPath, requestIn, showsQuestions, t, WorktreeChip } from '../plugin'
 
 /** Width from which the board or the statistics are a column next to the session (as in the assistant). */
 const BOARD_WIDE = 1000
@@ -74,7 +75,7 @@ export function AgentsTool() {
             >
               <span class={`agent-dot ${s.state}`} />
               <span class="tab-title">{s.title}</span>
-              <WorktreeChip project={s.project} />
+              <WorktreeChip project={s.project} worktree={s.worktree} />
               <button class="tab-close" title={t('Close the tab (the session goes on)')} onMouseDown={(e) => e.stopPropagation()} onClick={(e) => (e.stopPropagation(), hideAgent(s.id))}>
                 <span class="x">✕</span>
               </button>
@@ -418,7 +419,7 @@ function ToolView(props: { entry: Entry }) {
 /** The menu of a tab: whether its questions open by themselves, the follow mode. */
 function tabMenu(e: MouseEvent, s: AgentInfo) {
   e.preventDefault()
-  const set = (value: boolean | null) => void requestIn(s.project, 'agents.autoOpen', { id: s.id, value }).catch(errorToast)
+  const set = (value: boolean | null) => void autoOpenAgent(s.id, value).catch(errorToast)
   contextMenu(e, [
     { label: t('Its questions open as the setting says'), checked: s.autoOpen === undefined, action: () => set(null) },
     { label: t('Its questions always open by themselves'), checked: s.autoOpen === true, action: () => set(true) },
@@ -438,7 +439,7 @@ function QuestionCard(props: { id: string; entry: Entry; index: number }) {
   const answer = async (action: 'accept' | 'decline' | 'cancel', content?: Record<string, unknown>) => {
     setBusy(true)
     try {
-      await requestIn(projectOf(props.id), 'questions.answer', { id: `acp:${projectOf(props.id)}:${props.id}:${props.index}`, action, content })
+      await requestIn(home()?.id, 'questions.answer', { id: `acp:${projectOf(props.id)}:${props.id}:${props.index}`, action, content })
     } catch (err) {
       errorToast(err)
     } finally {

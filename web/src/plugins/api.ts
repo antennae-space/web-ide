@@ -96,6 +96,7 @@ export function makeApi(id: string) {
     project: {
       isLocal,
       id: () => home()?.id,
+      home,
       /** The name of the project shown, and all it is (its parent, its ticket for a worktree). */
       name: () => project()?.name,
       info: project,

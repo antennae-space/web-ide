@@ -3,8 +3,8 @@
 import { Show } from 'solid-js'
 import { projectOfPath, worktreeChip } from '../state/project'
 
-export function WorktreeChip(props: { project?: string; path?: string }) {
-  const chip = () => worktreeChip(props.project ?? (props.path ? projectOfPath(props.path) : undefined))
+export function WorktreeChip(props: { project?: string; path?: string; worktree?: { title: string; ticket?: number } }) {
+  const chip = () => worktreeChip(props.project ?? (props.path ? projectOfPath(props.path) : undefined), props.worktree)
   return (
     <Show when={chip()}>
       {(c) => (

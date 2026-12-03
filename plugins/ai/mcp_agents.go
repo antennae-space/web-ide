@@ -46,7 +46,7 @@ func (s *A) agentMCPTools() []plugins.MCPTool {
 		},
 		{
 			Name:        "agent_list",
-			Description: "Lists the agent sessions of the project of cwd: their state, provider, model, reasoning effort, ticket, queued prompts and statistics. Bounded by limit.",
+			Description: "Lists agent sessions in the granted projects of the cwd project family, with their owner, state, provider, model, effort, ticket, queue and statistics. Bounded by limit.",
 			Props: map[string]any{
 				"ticket": map[string]any{"type": "integer", "description": "Only the sessions of this ticket"},
 				"limit":  map[string]any{"type": "integer", "description": "Maximum sessions, default 20"},
@@ -55,7 +55,7 @@ func (s *A) agentMCPTools() []plugins.MCPTool {
 		},
 		{
 			Name:        "agent_read",
-			Description: "Reads the thread of an agent session of the project of cwd: its state and statistics, then its prompts, answers and the permissions it asked. Follow byte_offset to finish a large window, then offset to read the older part.",
+			Description: "Reads the thread of an agent session in the granted projects of the cwd project family: its state and statistics, then its prompts, answers and the permissions it asked. Follow byte_offset to finish a large window, then offset to read the older part.",
 			Props: map[string]any{
 				"session":     session,
 				"last":        map[string]any{"type": "integer", "description": "Only the last entries, this many (default 30)"},
@@ -68,14 +68,14 @@ func (s *A) agentMCPTools() []plugins.MCPTool {
 		},
 		{
 			Name:        "agent_send",
-			Description: "Sends a prompt to an agent session of the project of cwd. Queued while a turn runs, sent at its next step. Read the answer later with agent_read.",
+			Description: "Sends a prompt to an agent session in the granted projects of the cwd project family. Queued while a turn runs, sent at its next step. Read the answer later with agent_read.",
 			Props:       map[string]any{"session": session, "message": plugins.Str("Your message, in Markdown")},
 			Required:    []string{"session", "message"},
 			Run:         s.mcpAgentSend,
 		},
 		{
 			Name:        "agent_stop",
-			Description: "Stops an agent session of the project of cwd: the turn running is cancelled and the prompts waiting dropped, so nothing resumes. The session and its thread stay visible in the IDE.",
+			Description: "Stops an agent session in the granted projects of the cwd project family: the turn running is cancelled and the prompts waiting dropped, so nothing resumes. The session and its thread stay visible in the IDE.",
 			Props:       map[string]any{"session": session},
 			Required:    []string{"session"},
 			Run:         s.mcpAgentStop,
@@ -253,13 +253,13 @@ func (s *A) mcpAgentList(_ context.Context, sc plugins.MCPScope, raw json.RawMes
 	if a.Limit <= 0 {
 		a.Limit = 20
 	}
-	m, err := s.agentsHere(sc)
+	projects, err := s.mcpAgentProjects(sc)
 	if err != nil {
 		return "", err
 	}
 	var out []string
 	left := 0
-	for _, info := range m.List() {
+	for _, info := range s.agentList(projects, false) {
 		if a.Ticket != 0 && info.Ticket != a.Ticket {
 			continue
 		}
@@ -267,7 +267,7 @@ func (s *A) mcpAgentList(_ context.Context, sc plugins.MCPScope, raw json.RawMes
 			left++
 			continue
 		}
-		out = append(out, "- "+sessionLine(info))
+		out = append(out, fmt.Sprintf("- %s | project %s | cwd %s", sessionLine(info.Info), info.Project, info.Cwd))
 	}
 	if len(out) == 0 {
 		return "No agent session in this project.", nil
@@ -290,15 +290,14 @@ func (s *A) mcpAgentRead(_ context.Context, sc plugins.MCPScope, raw json.RawMes
 	if err != nil {
 		return "", err
 	}
-	m, err := s.agentsHere(sc)
+	ref, err := s.mcpAgentSession(sc, a.Session)
 	if err != nil {
 		return "", err
 	}
-	sess, err := m.Get(a.Session)
-	if err != nil {
-		return "", err
+	info, entries := ref.info, ref.entries
+	if ref.live != nil {
+		info, entries = ref.live.Thread()
 	}
-	info, entries := sess.Thread()
 	last := a.Last
 	if last <= 0 {
 		last = 30
@@ -314,11 +313,7 @@ func (s *A) mcpAgentSend(_ context.Context, sc plugins.MCPScope, raw json.RawMes
 	if strings.TrimSpace(a.Message) == "" {
 		return "", i18n.New("message is empty")
 	}
-	m, err := s.agentsHere(sc)
-	if err != nil {
-		return "", err
-	}
-	sess, err := m.Get(a.Session)
+	sess, err := s.mcpLiveAgent(sc, a.Session)
 	if err != nil {
 		return "", err
 	}
@@ -340,11 +335,7 @@ func (s *A) mcpAgentStop(_ context.Context, sc plugins.MCPScope, raw json.RawMes
 	if err != nil {
 		return "", err
 	}
-	m, err := s.agentsHere(sc)
-	if err != nil {
-		return "", err
-	}
-	sess, err := m.Get(a.Session)
+	sess, err := s.mcpLiveAgent(sc, a.Session)
 	if err != nil {
 		return "", err
 	}

@@ -139,10 +139,12 @@ run(async ({ page }) => {
   assert(stopped.includes('cancelled'), 'agent_stop: ' + stopped)
   await kp.waitForSelector(`${tab}[data-state=ready]:has-text("#3 A step of this ticket")`, { timeout: 15000 })
 
-  // A call refused by the scope starts nothing: the main project has no session.
+  // The main folder lists both child sessions. A refused start adds no session.
+  const familyIDs = async () => [...say(await mcp('agent_list', { cwd: repo }, sup)).matchAll(/^- id (\S+) \|/gm)].map((m) => m[1]).sort()
+  assert(JSON.stringify(await familyIDs()) === JSON.stringify([sid, stepID].sort()), 'the main project lists both worktree sessions once')
   const wrong = await mcp('agent_start', { cwd: repo, id: 1, provider: 'claude' }, sup)
   assert(wrong.result.isError && say(wrong).includes('cwd must be the worktree of ticket #1'), 'cwd outside the worktree: ' + say(wrong))
-  assert(say(await mcp('agent_list', { cwd: repo }, sup)).includes('No agent session in this project'), 'a refused call leaves no session')
+  assert(JSON.stringify(await familyIDs()) === JSON.stringify([sid, stepID].sort()), 'a refused call adds no session')
 
   // Back on the main folder, the ticket opens its session.
   await kp.click('[data-testid=branch-selector]')
