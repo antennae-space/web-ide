@@ -269,7 +269,7 @@ func TestTaintedConversationAsks(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := &assistantRun{id: "c", loc: cc.loc, root: project, project: project, ctx: context.Background(), state: "running",
-		chat: &engine.Chat{ID: "c", Options: &assistant.Options{AutoApply: true}}}
+		chat: &engine.Chat{ID: "c"}}
 	ref := &runtimeRef{rt: rt}
 	call := func(name, args string) assistant.ToolResult {
 		c := engine.ToolCall{ID: "t1"}
@@ -304,7 +304,7 @@ func TestTaintedConversationAsks(t *testing.T) {
 			t.Errorf("%s: asked %+v, result %+v", c.name, (*seen)[n:], res)
 		}
 	}
-	// A file change of the project asks, "Apply without asking" or not; the scratch folder not.
+	// A file change of the project asks. A change in the scratch folder is free.
 	n0 := len(*seen)
 	if s.confirm(r, dir, engine.Approval{Kind: "edit", Path: filepath.Join(dir, "a.txt")}) || len(*seen) != n0+1 || !(*seen)[n0].Tainted {
 		t.Fatalf("an edit of the project asks: %+v", (*seen)[n0:])
@@ -322,6 +322,74 @@ func TestTaintedConversationAsks(t *testing.T) {
 		t.Fatalf("reading tools do not ask: %+v", (*seen)[n:])
 	}
 	stop()
+}
+
+func TestSensitiveToolsAsk(t *testing.T) {
+	dir, home := t.TempDir(), t.TempDir()
+	t.Setenv("HOME", home)
+	s, project := newTestA(t, dir)
+	rt := testRuntime(t, dir)
+	rt.FS = fsx.Local{}
+	s.host.Pod().(*fakePod).setRuntime(project, rt)
+	cc, err := s.chatLocOf(project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// An option received from a client or saved by an older version cannot allow outside edits.
+	var options assistant.Options
+	if err := json.Unmarshal([]byte(`{"autoApply":true}`), &options); err != nil {
+		t.Fatal(err)
+	}
+	r := &assistantRun{id: "c", loc: cc.loc, root: project, project: project, ctx: context.Background(), state: "running",
+		chat: &engine.Chat{ID: "c", Options: &options}}
+	seen, stop := answerApprovals(r, false)
+	defer stop()
+	ref := &runtimeRef{rt: rt}
+	for _, mode := range []string{engine.Plan, engine.Build, engine.Briefing, engine.Orchestrator} {
+		for _, c := range []struct{ name, args, kind string }{
+			{"bash", `{"command":"cat ~/.ssh/fixture.txt"}`, "command"},
+			{"read_file", `{"path":"~/.web-ide/fixture.json"}`, "tool"},
+			{"list_dir", `{"path":"~/.aws"}`, "tool"},
+			{"find_files", `{"pattern":".env"}`, "tool"},
+			{"lsp_symbols", `{"path":"~/.ssh/fixture.go"}`, "tool"},
+		} {
+			call := engine.ToolCall{ID: "fixture"}
+			call.Function.Name, call.Function.Arguments = c.name, c.args
+			n := len(*seen)
+			res := s.assistantTool(r, ref, call, mode)
+			if res.Status != "denied" || len(*seen) != n+1 || (*seen)[n].Kind != c.kind || (*seen)[n].Tainted {
+				t.Errorf("%s in %s: asked %+v, result %+v", c.name, mode, (*seen)[n:], res)
+			}
+		}
+	}
+	// Use a sibling of the project outside the test scratch folder.
+	scratch := assistant.Scratch
+	assistant.Scratch = t.TempDir()
+	t.Cleanup(func() { assistant.Scratch = scratch })
+	link := filepath.Join(dir, "outside")
+	if err := os.Symlink(home, link); err != nil {
+		t.Fatal(err)
+	}
+	for _, base := range []string{home, link} {
+		call := engine.ToolCall{ID: "write-fixture"}
+		args, err := json.Marshal(map[string]string{"path": filepath.Join(base, "fixture.txt"), "content": "fixture"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		call.Function.Name, call.Function.Arguments = "write_file", string(args)
+		n := len(*seen)
+		if res := s.assistantTool(r, ref, call, engine.Build); res.Status != "denied" || len(*seen) != n+1 || (*seen)[n].Kind != "edit" {
+			t.Errorf("an outside write to %q must ask: %+v", base, res)
+		}
+		if _, err := os.Stat(filepath.Join(base, "fixture.txt")); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("refused write to %q: stat returned %v", base, err)
+		}
+	}
+	for _, base := range []string{dir, assistant.Scratch} {
+		if !s.confirm(r, dir, engine.Approval{Kind: "edit", Path: filepath.Join(base, "fixture.txt")}) {
+			t.Errorf("an edit in %q must stay free", base)
+		}
+	}
 }
 
 func TestTaintReachesSubAgents(t *testing.T) {

@@ -349,6 +349,9 @@ _Avoid_: backend, provider
 The AI built into the IDE: it runs in the pod against a model server, in the Assistant tool.
 _Avoid_: AI assistant, integrated assistant, local assistant, agent
 
+**Secret folder**
+A known folder of credentials that the assistant asks before it accesses. The same check applies to individual credential files such as `.env`.
+
 **Tool kit**
 What the tools of the assistant and those of the MCP share, kept in the core (`pod/assistant`): the definition of a tool, its arguments and result, the console tools, `ask_user`. The rest of the assistant (conversation, prompts, the tools of each mode) is the *engine* of the AI plugin.
 _Avoid_: toolbox, SDK

@@ -172,11 +172,14 @@ func toLocations(raw json.RawMessage) []location {
 	return out
 }
 
-func locationLines(rt *runtime.Runtime, locs []location) []string {
+func locationLines(rt *runtime.Runtime, locs []location, checkSecret func(string) error) ([]string, error) {
 	cache := map[string][]string{}
 	var out []string
 	for _, l := range locs {
 		if _, ok := cache[l.path]; !ok {
+			if err := checkSecret(l.path); err != nil {
+				return nil, err
+			}
 			if fc, err := readText(rt, l.path); err == nil {
 				cache[l.path] = strings.Split(fc.Content, "\n")
 			} else {
@@ -192,7 +195,7 @@ func locationLines(rt *runtime.Runtime, locs []location) []string {
 		}
 		out = append(out, fmt.Sprintf("%s:%d:%d  %s", assistant.RelPath(rt.Root, l.path), l.line+1, l.col+1, text))
 	}
-	return out
+	return out, nil
 }
 
 var severities = []string{"", "error", "warning", "info", "hint"}
@@ -213,7 +216,7 @@ func formatDiagnostics(rt *runtime.Runtime, abs string, items []caps.Diagnostic)
 	return out
 }
 
-func (s *A) lspTool(r *assistantRun, rt *runtime.Runtime, name string, a assistant.Args) (assistant.ToolResult, error) {
+func (s *A) lspTool(r *assistantRun, rt *runtime.Runtime, name string, a assistant.Args, checkSecret func(string) error) (assistant.ToolResult, error) {
 	// The servers are the Languages plugin's (its language capability); needs.go offers these
 	// tools only where it is on.
 	lg, ok := s.pod.Capability(rt, "language").(caps.Language)
@@ -221,10 +224,10 @@ func (s *A) lspTool(r *assistantRun, rt *runtime.Runtime, name string, a assista
 		return assistant.ToolResult{}, i18n.Errorf("the %s plugin is disabled on this project", "Language servers")
 	}
 	if name == "lsp_diagnostics" {
-		return lspDiagnostics(lg, r, rt, a.Str("path"))
+		return lspDiagnostics(lg, r, rt, a.Str("path"), checkSecret)
 	}
 	if name == "lsp_workspace_symbols" {
-		return lspWorkspaceSymbols(lg, r, rt, a.Str("query"), a.Str("path"))
+		return lspWorkspaceSymbols(lg, r, rt, a.Str("query"), a.Str("path"), checkSecret)
 	}
 	p := a.Str("path")
 	if p == "" {
@@ -307,7 +310,10 @@ func (s *A) lspTool(r *assistantRun, rt *runtime.Runtime, name string, a assista
 		if len(shown) > 100 {
 			shown = shown[:100]
 		}
-		rows := locationLines(rt, shown)
+		rows, err := locationLines(rt, shown, checkSecret)
+		if err != nil {
+			return assistant.ToolResult{}, err
+		}
 		if len(locs) > len(shown) {
 			rows = append(rows, fmt.Sprintf("… %d more", len(locs)-len(shown)))
 		}
@@ -366,7 +372,7 @@ func hoverText(raw json.RawMessage) string {
 	return part(h.Contents)
 }
 
-func lspWorkspaceSymbols(lg caps.Language, r *assistantRun, rt *runtime.Runtime, query, p string) (assistant.ToolResult, error) {
+func lspWorkspaceSymbols(lg caps.Language, r *assistantRun, rt *runtime.Runtime, query, p string, checkSecret func(string) error) (assistant.ToolResult, error) {
 	ref := ""
 	if p != "" {
 		ref = assistant.AbsPath(rt.Root, p)
@@ -394,7 +400,11 @@ func lspWorkspaceSymbols(lg caps.Language, r *assistantRun, rt *runtime.Runtime,
 		}
 		loc := ""
 		if sy.Location != nil {
-			loc = fmt.Sprintf("%s:%d", assistant.RelPath(rt.Root, pathFromURI(sy.Location.URI)), sy.Location.Range.Start.Line+1)
+			p := pathFromURI(sy.Location.URI)
+			if err := checkSecret(p); err != nil {
+				return assistant.ToolResult{}, err
+			}
+			loc = fmt.Sprintf("%s:%d", assistant.RelPath(rt.Root, p), sy.Location.Range.Start.Line+1)
 		}
 		in := ""
 		if sy.ContainerName != "" {
@@ -409,7 +419,7 @@ func lspWorkspaceSymbols(lg caps.Language, r *assistantRun, rt *runtime.Runtime,
 	return assistant.OK(text, assistant.Tn(len(list), "{n} symbol", "{n} symbols", nil).With("“"+query+"”: ", "")), nil
 }
 
-func lspDiagnostics(lg caps.Language, r *assistantRun, rt *runtime.Runtime, p string) (assistant.ToolResult, error) {
+func lspDiagnostics(lg caps.Language, r *assistantRun, rt *runtime.Runtime, p string, checkSecret func(string) error) (assistant.ToolResult, error) {
 	if p == "" {
 		all := lg.AllDiagnostics(rt)
 		uris := make([]string, 0, len(all))
@@ -419,7 +429,11 @@ func lspDiagnostics(lg caps.Language, r *assistantRun, rt *runtime.Runtime, p st
 		sort.Strings(uris)
 		var rows []string
 		for _, u := range uris {
-			rows = append(rows, formatDiagnostics(rt, pathFromURI(u), all[u])...)
+			p := pathFromURI(u)
+			if err := checkSecret(p); err != nil {
+				return assistant.ToolResult{}, err
+			}
+			rows = append(rows, formatDiagnostics(rt, p, all[u])...)
 		}
 		n := len(rows)
 		if len(rows) > 300 {

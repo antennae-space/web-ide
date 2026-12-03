@@ -20,8 +20,7 @@ type ActionCard struct {
 
 // Options are the preferences of the page that change how the assistant runs.
 type Options struct {
-	AutoApply bool  `json:"autoApply,omitempty"`
-	Think     *bool `json:"think,omitempty"`
+	Think *bool `json:"think,omitempty"`
 	// Effort: the reasoning effort, xhigh, medium or low; "" or "auto" lets the assistant choose
 	// at each step. EffortTool offers set_effort to the model in that dynamic mode.
 	Effort      string `json:"effort,omitempty"`

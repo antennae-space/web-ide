@@ -19,12 +19,18 @@ func TestRunsFreely(t *testing.T) {
 		{"git -C /elsewhere status", "", true},
 		{"git push", "", false},
 		{"git commit -m 'x'", "", false},
+		{"git -c color.ui=false log", "", false},
+		{"git config --get user.name", "", true},
 		{"go test ./...", "", true},
 		{"go test ./...", "/tmp", false},
 		{"cd /tmp && go test ./...", "", false},
 		{"cd sub && make", "", true},
 		{"make install", "", false},
 		{"npm run check", "", true},
+		{"make upload", "", false},
+		{"npm run publish:fixtures", "", false},
+		{"python3 -m pytest", "", true},
+		{"node --version", "", true},
 		{"npm install", "", false},
 		{"npx tsc --noEmit", "", true},
 		{"npx prettier --write .", "", false},
@@ -41,7 +47,7 @@ func TestRunsFreely(t *testing.T) {
 		{"grep 'a|b;c' file", "", true},
 		{"LANG=C timeout 60 grep -r x .", "", true},
 		{"node scripts/check.mjs", "", true},
-		{"node -e 'require(\"fs\").rmSync(\"x\")'", "", false},
+		{"node -e 'console.log(1)'", "", false},
 		{"./run.sh", "", true},
 		{"/usr/bin/evil", "", false},
 		{"curl http://x", "", false},
@@ -69,8 +75,51 @@ func TestStaysIn(t *testing.T) {
 	}{
 		{"rm -rf build && go build -o bin/x ./cmd", "/p", true},
 		{"npm install", "/p", true},
+		{"npm run check", "/p", true},
+		{"make test", "/p", true},
+		{"make deploy", "/p", false},
+		{"npm run publish:fixtures", "/p", false},
+		{"npm --workspace demo publish", "/p", false},
+		{"pnpm token list", "/p", false},
+		{"yarn npm publish", "/p", false},
+		{"cargo publish", "/p", false},
+		{"gem push fixture.gem", "/p", false},
+		{"twine upload fixture.whl", "/p", false},
+		{"poetry publish", "/p", false},
+		{"docker push fixture", "/p", false},
 		{"cat /etc/hosts | grep x", "/p", true},
 		{"git -C /elsewhere log", "/p", true},
+		{"git -C . push origin", "/p", false},
+		{"git --git-dir .git push fixture", "/p", false},
+		{"git push", "/p", false},
+		{"git remote -v add origin fixture", "/p", false},
+		{"git remote add origin https://example.invalid/repo", "/p", false},
+		{"git remote -v", "/p", true},
+		{"git config user.name Fixture", "/p", false},
+		{"git config user.name", "/p", true},
+		{"git config edit", "/p", false},
+		{"git -c color.ui=false log", "/p", false},
+		{"git --exec-path=./bin status", "/p", false},
+		{"git credential-fixture", "/p", false},
+		{"git submodule foreach 'echo fixture'", "/p", false},
+		{"git submodule --quiet foreach 'echo fixture'", "/p", false},
+		{"git rebase --exec 'echo fixture'", "/p", false},
+		{"git bisect run ./check.sh", "/p", false},
+		{"git commit -m fixture", "/p", true},
+		{"git clone file:///p/fixture", "/p", false},
+		{"git clone http://localhost/fixture", "/p", false},
+		{"docker run --privileged fixture", "/p", false},
+		{"docker run -v /:/host fixture", "/p", false},
+		{"docker run -itv /outside:/data fixture", "/p", false},
+		{"docker run --net=host fixture", "/p", false},
+		{"docker run --network host fixture", "/p", false},
+		{"docker run --cap-add=SYS_ADMIN fixture", "/p", false},
+		{"docker run --security-opt=no-new-privileges fixture", "/p", false},
+		{"docker run --mount type=bind,src=/outside,dst=/data fixture", "/p", false},
+		{"docker run --mount type=bind,src=./data,dst=/data fixture", "/p", true},
+		{"docker run -v ./data:/data fixture", "/p", true},
+		{"podman exec --privileged fixture true", "/p", false},
+		{"kubectl get pods", "/p", false},
 		{"rm -rf /home/u/x", "/p", false},
 		{"rm -rf ../other", "/p", false},
 		{"rm -rf ~/x", "/p", false},
@@ -96,7 +145,7 @@ func TestStaysIn(t *testing.T) {
 		{"./run.sh", "/p", true},
 		// Here-documents are input, not commands; the command and its redirection are checked.
 		{"cat > /tmp/v.mjs <<'EOF'\n// a comment\nconst t = `${x}/../../etc`\nEOF\nnode /tmp/v.mjs", "/p", true},
-		{"python3 - <<EOF\np = 'go.mod' // indirect\nEOF", "/p", true},
+		{"python3 - <<EOF\nprint(1)\nEOF", "/p", false},
 		{"cat <<-EOF > x.txt\n\t/etc/passwd\n\tEOF\ncat x.txt", "/p", true},
 		{"cat > /etc/f <<'EOF'\nx\nEOF", "/p", false},
 		{"cat > f <<EOF\n$(rm -rf /x)\nEOF", "/p", false},
@@ -105,10 +154,22 @@ func TestStaysIn(t *testing.T) {
 		{`git commit -q -m "Step 2: proofs / fingerprints\n\nkeys ~ certs"`, "/p", true},
 		{`rm "/etc/passwd"`, "/p", false},
 		{"go test ./... -coverprofile /dev/null", "/p", true},
-		// A shell given a command: that command is checked.
-		{`bash -c "rm -rf /x"`, "/p", false},
-		{`sh -ec 'make && rm -rf build'`, "/p", true},
-		{`eval "rm -rf ~"`, "/p", false},
+		// Interpreters with inline code or stdin ask. Scripts and modules keep their rules.
+		{`bash -c 'echo fixture'`, "/p", false},
+		{`sh -ec 'echo fixture'`, "/p", false},
+		{`eval 'echo fixture'`, "/p", false},
+		{`python3 -Ic 'print(1)'`, "/p", false},
+		{`node -e 'console.log(1)'`, "/p", false},
+		{`bun --eval='console.log(1)'`, "/p", false},
+		{`deno eval 'console.log(1)'`, "/p", false},
+		{`deno run -`, "/p", false},
+		{`perl -ne 'print'`, "/p", false},
+		{`ruby -e 'puts 1'`, "/p", false},
+		{`php -r 'echo 1;'`, "/p", false},
+		{`lua -e 'print(1)'`, "/p", false},
+		{`python3`, "/p", false},
+		{`node scripts/x.mjs`, "/p", true},
+		{`python3 -m pytest`, "/p", true},
 		// Loops and conditions: the commands inside are checked.
 		{`for f in src/*.go; do echo "== $f"; cat $f; done`, "/p", true},
 		{`for k in "Code" "Name"; do grep -n "\"$k\":" src/fr.json | head -2; done`, "/p", true},
@@ -138,6 +199,34 @@ func TestStaysIn(t *testing.T) {
 	}
 	if !StaysIn("cd /tmp && rm -rf x && python3 /tmp/s.py", "/p", Scratch) || StaysIn("rm x", "/p", Scratch) {
 		t.Error("the scratch folder alone: the project stays out")
+	}
+}
+
+func TestSecret(t *testing.T) {
+	home := t.TempDir()
+	root := t.TempDir()
+	t.Setenv("HOME", home)
+	if err := os.Mkdir(filepath.Join(home, ".ssh"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(home, ".ssh"), filepath.Join(root, "fixture-link")); err != nil {
+		t.Fatal(err)
+	}
+	for _, cmd := range []string{
+		`cat ~/.ssh/fixture.txt`, `cat "$HOME/.aws/fixture.txt"`, `cat "${HOME}/.config/gh/fixture.txt"`,
+		`cat ~/.web-ide/fixture.json`, `cat ~/.s*/fixture.txt`, `cat fixture-link/fixture.txt`,
+		`cat <~/.netrc`, `cat .env`, `cat ./fixtures/.env`, `cat .e?v`, `cd ~/.ssh`, `cd ~ && cat .npmrc`,
+		`grep -r fixture ~`, `grep --directories recurse fixture ~`, `rg fixture ~/.conf*`, `find / -name fixture.txt`,
+		`FILE=~/.ssh/fixture.txt; cat "$FILE"`, `FILE=$(printf fixture.txt); cat "$FILE"`,
+	} {
+		if StaysIn(cmd, root, root, Scratch) || RunsFreely(cmd, root, root) {
+			t.Errorf("%q must ask in both modes", cmd)
+		}
+	}
+	for _, cmd := range []string{`cat notes.txt`, `cat .env.example`, `grep -r fixture .`, `find . -name '*.go'`} {
+		if !StaysIn(cmd, root, root, Scratch) || !RunsFreely(cmd, root, root) {
+			t.Errorf("%q must stay free in both modes", cmd)
+		}
 	}
 }
 
