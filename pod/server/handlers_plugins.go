@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -236,22 +237,6 @@ func (s *Server) externalURL(rt *runtime.Runtime, id string) string {
 
 func (s *Server) pluginOn(rt *runtime.Runtime, id string) bool {
 	return plugins.Enabled(s.pluginStates(rt))[id]
-}
-
-// pluginDefs are the definitions of the assistant tools of the plugins enabled on rt's project.
-func (s *Server) pluginDefs(rt *runtime.Runtime) []json.RawMessage {
-	tools := s.allPluginTools()
-	if len(tools) == 0 {
-		return nil
-	}
-	on := plugins.Enabled(s.pluginStates(rt))
-	var out []json.RawMessage
-	for _, t := range tools {
-		if on[t.plugin] {
-			out = append(out, t.def.JSON)
-		}
-	}
-	return out
 }
 
 func (s *Server) findPluginTool(name string) *pluginTool {
@@ -592,23 +577,41 @@ func (p podLend) UICall(ctx context.Context, project, chat, tool string, args an
 	return p.s.uiCallIn(ctx, p.s.uiClientFor(project, chat), project, chat, tool, args, wait, timeout)
 }
 
-func (p podLend) AssistantTools(rt *runtime.Runtime) []json.RawMessage { return p.s.pluginDefs(rt) }
-
-func (p podLend) RunAssistantTool(ctx context.Context, rt *runtime.Runtime, name string, args json.RawMessage, lang string, opts assistant.Options) (assistant.ToolResult, bool, error) {
-	t := p.s.findPluginTool(name)
-	if t == nil {
-		return assistant.ToolResult{}, false, nil
+func (p podLend) AssistantTools(rt *runtime.Runtime) []plugins.AssistantToolDescriptor {
+	tools := p.s.allPluginTools()
+	if len(tools) == 0 {
+		return nil
 	}
-	res, err := p.s.runPluginTool(ctx, rt, t, args, lang, pluginOptions(opts, t.plugin))
-	return res, true, err
+	on := plugins.Enabled(p.s.pluginStates(rt))
+	var out []plugins.AssistantToolDescriptor
+	for _, t := range tools {
+		if on[t.plugin] {
+			out = append(out, p.assistantToolDescriptor(t))
+		}
+	}
+	return out
 }
 
-func (p podLend) AssistantToolReadOnly(name string) (bool, bool) {
+func (p podLend) AssistantTool(name string) (plugins.AssistantToolDescriptor, bool) {
 	t := p.s.findPluginTool(name)
 	if t == nil {
-		return false, false
+		return plugins.AssistantToolDescriptor{}, false
 	}
-	return t.tool.ReadOnly, true
+	return p.assistantToolDescriptor(*t), true
+}
+
+func (p podLend) assistantToolDescriptor(t pluginTool) plugins.AssistantToolDescriptor {
+	return plugins.AssistantToolDescriptor{
+		Owner: t.plugin, Def: t.def, ReadOnly: t.tool.ReadOnly,
+		Run: func(ctx context.Context, rt *runtime.Runtime, args json.RawMessage, lang string, opts assistant.Options) (assistant.ToolResult, error) {
+			// A confirmation can leave time for the contribution to change.
+			current := p.s.findPluginTool(t.def.Name)
+			if current == nil || current.plugin != t.plugin || current.tool.ReadOnly != t.tool.ReadOnly || !bytes.Equal(current.def.JSON, t.def.JSON) {
+				return assistant.ToolResult{}, assistant.Usagef("unknown tool: %s", t.def.Name)
+			}
+			return p.s.runPluginTool(ctx, rt, current, args, lang, pluginOptions(opts, current.plugin))
+		},
+	}
 }
 
 func (p podLend) Notify(n plugins.Note)                  { go p.s.notify(n) }
@@ -616,8 +619,8 @@ func (p podLend) QuestionsChanged(project, asked string) { p.s.questionsChanged(
 func (p podLend) CommandsText(rt *runtime.Runtime) (string, int, error) {
 	return p.s.commandsText(rt)
 }
-func (p podLend) StartSaved(rt *runtime.Runtime, id string, restart bool) (commands.Command, string, string, error) {
-	return p.s.startSaved(rt, id, restart)
+func (p podLend) StartSaved(rt *runtime.Runtime, id string, restart bool, check func(commands.Command) error) (commands.Command, string, string, error) {
+	return p.s.startSavedChecked(rt, id, restart, check)
 }
 
 func (p podLend) Services() *plugins.Services {

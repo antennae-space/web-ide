@@ -75,10 +75,10 @@ func (p *fakePod) InstallDebugger(*runtime.Runtime, string, string) (string, err
 func (p *fakePod) InstallServer(*runtime.Runtime, string, string) (string, error) {
 	return "", nil
 }
-func (p *fakePod) AssistantTools(*runtime.Runtime) []json.RawMessage { return nil }
-func (p *fakePod) Notify(plugins.Note)                               {}
-func (p *fakePod) QuestionsChanged(string, string)                   {}
-func (p *fakePod) Plugin(id string) (plugins.Plugin, bool)           { return nil, false }
+func (p *fakePod) AssistantTools(*runtime.Runtime) []plugins.AssistantToolDescriptor { return nil }
+func (p *fakePod) Notify(plugins.Note)                                               {}
+func (p *fakePod) QuestionsChanged(string, string)                                   {}
+func (p *fakePod) Plugin(id string) (plugins.Plugin, bool)                           { return nil, false }
 func (p *fakePod) CallPlugin(ctx context.Context, project, method string, params any) (json.RawMessage, error) {
 	if p.kanban == nil {
 		return nil, errors.New("no Kanban in the tests of the AI")
@@ -92,19 +92,20 @@ func (p *fakePod) CallPlugin(ctx context.Context, project, method string, params
 func (p *fakePod) UICall(context.Context, string, string, string, any, bool, time.Duration) (plugins.UIResult, bool, bool) {
 	return plugins.UIResult{}, false, false
 }
-func (p *fakePod) AssistantToolReadOnly(name string) (bool, bool) {
+func (p *fakePod) AssistantTool(name string) (plugins.AssistantToolDescriptor, bool) {
 	ro, ok := p.tools[name]
-	return ro, ok
-}
-
-func (p *fakePod) RunAssistantTool(_ context.Context, _ *runtime.Runtime, name string, _ json.RawMessage, _ string, _ assistant.Options) (assistant.ToolResult, bool, error) {
-	if _, ok := p.tools[name]; ok {
-		return assistant.OKPlain("ran "+name, "ran"), true, nil
+	if !ok {
+		return plugins.AssistantToolDescriptor{}, false
 	}
-	return assistant.ToolResult{}, false, nil
+	return plugins.AssistantToolDescriptor{
+		Owner: "fixture", Def: assistant.Func(name, "A fixture tool.", nil), ReadOnly: ro,
+		Run: func(context.Context, *runtime.Runtime, json.RawMessage, string, assistant.Options) (assistant.ToolResult, error) {
+			return assistant.OKPlain("ran "+name, "ran"), nil
+		},
+	}, true
 }
 func (p *fakePod) CommandsText(*runtime.Runtime) (string, int, error) { return "", 0, nil }
-func (p *fakePod) StartSaved(*runtime.Runtime, string, bool) (commands.Command, string, string, error) {
+func (p *fakePod) StartSaved(*runtime.Runtime, string, bool, func(commands.Command) error) (commands.Command, string, string, error) {
 	return commands.Command{}, "", "", errors.New("no command in the tests")
 }
 

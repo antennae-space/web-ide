@@ -11,6 +11,7 @@ import (
 
 	"antennae.space/ide/pod/assistant"
 	"antennae.space/ide/pod/caps"
+	"antennae.space/ide/pod/commands"
 	"antennae.space/ide/pod/sshx"
 )
 
@@ -121,5 +122,23 @@ func TestSavedCommandsForModels(t *testing.T) {
 	}
 	if text := m.ok("run_saved_command", map[string]any{"cwd": dir, "id": dev}); !strings.Contains(text, "already running") {
 		t.Fatalf("mcp running: %s", text)
+	}
+
+	// An edit to the saved definition during approval must not replace the command checked.
+	check := func(cmd commands.Command) error {
+		if cmd.Command != "echo tests-ok" {
+			t.Fatalf("checked command: %+v", cmd)
+		}
+		saved[2].(map[string]any)["command"] = "echo changed"
+		a.call("commands.save", map[string]any{"commands": saved})
+		return nil
+	}
+	_, console, _, err := (podLend{s}).StartSaved(rt, tests, false, check)
+	if err != nil {
+		t.Fatal(err)
+	}
+	output, _, err := assistant.FollowConsole(context.Background(), rt, console, assistant.CommandWait(0), nil)
+	if err != nil || !strings.Contains(output, "tests-ok") || strings.Contains(output, "changed") {
+		t.Fatalf("approved command output: %q, %v", output, err)
 	}
 }

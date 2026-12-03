@@ -43,7 +43,7 @@ func TestGenerateImageTool(t *testing.T) {
 	}
 	offered := func() bool {
 		for _, d := range s.offered(rt, engine.ToolsFor(engine.Build, nil, false, false, false)) {
-			if strings.Contains(string(d), `"generate_image"`) {
+			if d.Name == "generate_image" {
 				return true
 			}
 		}
@@ -67,7 +67,7 @@ func TestGenerateImageTool(t *testing.T) {
 	// The Orchestrator has it too, like the other tools of the board.
 	found := false
 	for _, d := range engine.ToolsFor(engine.Orchestrator, nil, false, false, false) {
-		found = found || strings.Contains(string(d), `"generate_image"`)
+		found = found || d.Name == "generate_image"
 	}
 	if !found {
 		t.Fatal("generate_image not offered to the Orchestrator")

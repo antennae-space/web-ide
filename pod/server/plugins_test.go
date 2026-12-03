@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -14,6 +15,8 @@ import (
 
 	"github.com/coder/websocket"
 
+	"antennae.space/ide/plugins/ai/llm"
+	"antennae.space/ide/pod/assistant"
 	"antennae.space/ide/pod/plugins"
 	"antennae.space/ide/pod/plugins/builtin"
 	"antennae.space/ide/pod/runtime"
@@ -36,9 +39,37 @@ func TestPlugins(t *testing.T) {
 		t.Fatalf("hello.greet: %v", r)
 	}
 	rt, _ := s.openRuntime(id, sshx.Creds{})
-	if defs := s.pluginDefs(rt); len(defs) != 1 || !strings.Contains(string(defs[0]), `"hello_greet"`) {
-		t.Fatalf("assistant tools: %s", defs)
+	if defs := (podLend{s}).AssistantTools(rt); len(defs) != 1 || defs[0].Def.Name != "hello_greet" || defs[0].Owner != "hello" {
+		t.Fatalf("assistant tools: %+v", defs)
 	}
+	lend := podLend{s}
+	greet, found := lend.AssistantTool("hello_greet")
+	if !found || !greet.ReadOnly || greet.Owner != "hello" {
+		t.Fatalf("greet descriptor: %+v", greet)
+	}
+	model := &fakeModel{answer: func(req map[string]any) []string {
+		if lastMessage(req)["role"] == "user" {
+			return toolCalls([3]string{"hello-call", "hello_greet", `{"name":"Sam"}`})
+		}
+		return text("Done.")
+	}}
+	mts := model.serve(t)
+	if err := llmOf(s).SaveServer(llm.Server{ID: "fixture", Kind: "llamacpp", URL: mts.URL}, false); err != nil {
+		t.Fatal(err)
+	}
+	callGreet := func(chat, want, status string) {
+		t.Helper()
+		a.call("assistant.send", map[string]any{"id": chat, "text": "Greet", "server": "fixture", "model": "m"})
+		a.waitUpdate(chat, idle)
+		c := a.call("assistant.open", map[string]any{"id": chat})["result"].(map[string]any)["chat"].(map[string]any)
+		msgs := c["messages"].([]any)
+		result := msgs[2].(map[string]any)
+		if result["tool_call_id"] != "hello-call" || result["name"] != "hello_greet" || result["status"] != status ||
+			!strings.Contains(result["content"].(string), want) {
+			t.Fatalf("Assistant tool result: %+v", result)
+		}
+	}
+	callGreet("greet-enabled", "Hello Sam from "+name, "ok")
 	token := "test-developer-plugin-credential-0123456789"
 	if err := s.Store.WriteJSON(mcpClients, map[string]mcpGrant{"test": {
 		TokenSHA256: mcpDigest(token), Profile: mcpDeveloper, Projects: map[string]bool{id: true}, Assistant: true,
@@ -65,9 +96,13 @@ func TestPlugins(t *testing.T) {
 	if e := a.callRawIn("", "hello.greet", nil)["error"]; e == nil || !strings.Contains(e.(map[string]any)["message"].(string), "disabled") {
 		t.Fatalf("hello.greet disabled: %v", e)
 	}
-	if defs := s.pluginDefs(rt); len(defs) != 0 {
-		t.Fatalf("assistant tools of a disabled plugin: %s", defs)
+	if defs := (podLend{s}).AssistantTools(rt); len(defs) != 0 {
+		t.Fatalf("assistant tools of a disabled plugin: %+v", defs)
 	}
+	if _, err := greet.Run(context.Background(), rt, json.RawMessage(`{"name":"Sam"}`), "en", assistant.Options{}); err == nil || !strings.Contains(err.Error(), "disabled") {
+		t.Fatalf("a descriptor obtained while enabled must recheck enablement: %v", err)
+	}
+	callGreet("greet-disabled", "disabled", "error")
 	if text, failed := m.tool("hello_greet", map[string]any{"cwd": dir}); !failed || !strings.Contains(text, "disabled") {
 		t.Fatalf("MCP of a disabled plugin: %s", text)
 	}

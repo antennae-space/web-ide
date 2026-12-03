@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"encoding/json"
 	"fmt"
 
 	"antennae.space/ide/pod/assistant"
@@ -274,69 +273,56 @@ func names(lists ...[]assistant.Def) map[string]bool {
 	return out
 }
 
-// ToolsFor returns the tools offered in a mode: out of Build, file changes in the scratch
-// folder only (checked when they run); exit_plan_mode only in Plan (not for the briefing or
-// the plan of a ticket, which end in the ticket); the tools that change a ticket only with a linked ticket. A sub-agent (sub)
-// asks its parent instead of the user and reports instead of presenting a plan; spawn: it may
-// start sub-agents; adopted: a conversation of its own followed by an Orchestrator, which
-// keeps its tools and adds agent_note and agent_report. The Orchestrator reads, proposes
-// actions and opens conversations.
-func ToolsFor(mode string, ticket *TicketLink, sub, spawn, adopted bool) []json.RawMessage {
-	var out []json.RawMessage
+// NativeToolDefs lists every built-in Assistant definition, including turn transitions.
+func NativeToolDefs() []Def {
+	var out []Def
+	for _, defs := range [][]Def{projectDefs, kanbanReadDefs, kanbanWriteDefs, orchestratorDefs, WebDefs, parentAgentDefs, childAgentDefs} {
+		out = append(out, defs...)
+	}
+	return append(out, assistant.AskUserDef, boardDoodleDef, boardImageDef, GenerateImageDef, sharePreviewDef, exitPlanDef, SetEffortDef, compactDef)
+}
+
+// ToolsFor returns the ordered native definitions of each mode. A linked ticket adds
+// ticket writes. Sub-agents ask their parent and report. Adopted conversations keep
+// their tools and can report to the Orchestrator.
+func ToolsFor(mode string, ticket *TicketLink, sub, spawn, adopted bool) []Def {
+	out := append([]Def(nil), projectDefs...)
 	if mode == Orchestrator && !sub {
-		for _, d := range projectDefs {
-			out = append(out, d.JSON)
-		}
-		for _, d := range append(append([]assistant.Def{}, kanbanReadDefs...), orchestratorDefs...) {
-			if d.Name != "kanban_create" && d.Name != "kanban_milestone" { // ideas go to a Briefing conversation
-				out = append(out, d.JSON)
+		for _, d := range kanbanReadDefs {
+			if d.Name != "kanban_create" && d.Name != "kanban_milestone" {
+				out = append(out, d)
 			}
 		}
-		out = append(out, assistant.AskUserDef.JSON, boardDoodleDef.JSON, boardImageDef.JSON, GenerateImageDef.JSON)
-		for _, d := range append(WebDefs[:len(WebDefs):len(WebDefs)], parentAgentDefs...) {
-			out = append(out, d.JSON)
-		}
-		return append(out, compactDef.JSON)
+		out = append(out, orchestratorDefs...)
+		out = append(out, assistant.AskUserDef, boardDoodleDef, boardImageDef, GenerateImageDef)
+		out = append(out, WebDefs...)
+		out = append(out, parentAgentDefs...)
+		return append(out, compactDef)
 	}
-	for _, d := range projectDefs {
-		out = append(out, d.JSON)
-	}
-	for _, d := range kanbanReadDefs {
-		out = append(out, d.JSON)
-	}
+	out = append(out, kanbanReadDefs...)
 	if ticket != nil {
-		for _, d := range kanbanWriteDefs {
-			out = append(out, d.JSON)
-		}
+		out = append(out, kanbanWriteDefs...)
 	}
-	out = append(out, boardDoodleDef.JSON, boardImageDef.JSON, GenerateImageDef.JSON, sharePreviewDef.JSON)
-	for _, d := range WebDefs {
-		out = append(out, d.JSON)
-	}
+	out = append(out, boardDoodleDef, boardImageDef, GenerateImageDef, sharePreviewDef)
+	out = append(out, WebDefs...)
 	if sub {
-		for _, d := range childAgentDefs {
-			out = append(out, d.JSON)
-		}
+		out = append(out, childAgentDefs...)
 		if spawn {
-			for _, d := range parentAgentDefs {
-				out = append(out, d.JSON)
-			}
+			out = append(out, parentAgentDefs...)
 		}
-		return append(out, compactDef.JSON)
+		return append(out, compactDef)
 	}
-	out = append(out, assistant.AskUserDef.JSON)
-	for _, d := range parentAgentDefs {
-		out = append(out, d.JSON)
-	}
+	out = append(out, assistant.AskUserDef)
+	out = append(out, parentAgentDefs...)
 	if adopted {
 		for _, d := range childAgentDefs {
 			if d.Name != "agent_ask" { // it asks the user
-				out = append(out, d.JSON)
+				out = append(out, d)
 			}
 		}
 	}
 	if mode == Plan && (ticket == nil || ticket.Role != "briefing" && ticket.Role != "plan") {
-		out = append(out, exitPlanDef.JSON)
+		out = append(out, exitPlanDef)
 	}
-	return append(out, compactDef.JSON)
+	return append(out, compactDef)
 }

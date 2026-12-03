@@ -681,13 +681,7 @@ func (s *A) runTurn(r *assistantRun) {
 			mode = r.chat.Mode
 			system := s.systemPrompt(r, ref, r.chat, tools)
 			req = llm.ChatRequest{Server: server, Model: model}
-			if tools {
-				adopted := r.chat.Agent != nil && r.chat.Agent.Adopted
-				req.Tools = s.offered(ref.rt, engine.ToolsFor(mode, r.chat.Ticket, r.chat.Parent != "" && !adopted, engine.CanSpawn(r.chat), adopted))
-				if r.chat.MCPProject == "" {
-					req.Tools = append(req.Tools, s.pod.AssistantTools(ref.rt)...)
-				}
-			}
+			var effortTool bool
 			if info.caps.Thinking {
 				think := boolOr(o.Think, true)
 				req.Think = &think
@@ -709,12 +703,12 @@ func (s *A) runTurn(r *assistantRun) {
 							return
 						}
 					}
-					if tools && o.EffortTool && dynamicEffort(o) {
-						req.Tools = append(req.Tools, engine.SetEffortDef.JSON)
-					}
+					effortTool = o.EffortTool && dynamicEffort(o)
 				}
 			}
-			req.Tools = mcpScopedDefs(r.chat, req.Tools)
+			if tools {
+				req.Tools = s.legacyToolCatalog(ref.rt, r.chat, effortTool)
+			}
 			// After the effort: its note may be the last thing sent.
 			req.Messages = apiMessages(system, r.chat.Messages, !info.found || info.caps.Vision)
 			stream = assistant.NewID()
@@ -916,7 +910,9 @@ func (s *A) runCalls(r *assistantRun, ref *runtimeRef, calls []engine.ToolCall, 
 			continue
 		}
 		var args map[string]json.RawMessage
-		_ = json.Unmarshal([]byte(orEmpty(call.Function.Arguments)), &args)
+		if turnTool(name) || name == "board_draw_image" {
+			_ = json.Unmarshal([]byte(orEmpty(call.Function.Arguments)), &args)
+		}
 		switch name {
 		case "exit_plan_mode":
 			// The plan goes to the user; the turn ends until they decide.
