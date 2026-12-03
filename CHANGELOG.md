@@ -4,6 +4,13 @@ All notable changes of Web IDE. The release workflow publishes the section of a 
 
 ## [Unreleased]
 
+## [1.32.0] - 2026-12-03
+
+### Added
+
+- **A Supervisor prepares the worktree of a planned ticket** (`kanban_prepare_worktree`), with **Kanban plugin 1.1.0** (`pod/plugins/official/official.json` pins its archives for `linux-amd64` and `linux-arm64`). Pass `id`, the planned ticket, and an absolute `cwd` in the granted local project. The tool answers `ticket`, `state`, `branch`, the absolute worktree `cwd` and the registered `project`. A *To do* ticket moves to *In progress*, and a lineage step joins the worktree of its root once its required steps are validated; the blocking tickets are reported when they are not. It runs the Kanban start service shared with the UI and `kanban_start`, so the starts of one project run one at a time, even when asked from separate worktrees. It uses the existing Git refs, checks the worktree against Git before reusing it, keeps the local edits of a reused worktree, and skips fetch, the saved setup commands and any session launch: a separate call starts a conversation or an agent.
+- **The pod exposes `kanban_prepare_worktree` to a Supervisor with a worktree grant.** Discovery needs the installed official Kanban plugin to declare the tool, and the grant must cover the main project selected by `cwd` and its worktrees; a Developer keeps `kanban_start` with its saved setup commands. The worktree registration of this path is strict: a ticket and its path keep their existing association, and a path that conflicts with a registered project is refused (`pod/projects/projects.go`, `worktree.register` with `strict` in `pod/server/plugins_git.go`). A release build with the pinned archive runs the full contract of the tool in the `kanbangit` suite.
+
 ## [1.31.0] - 2026-12-03
 
 ### Added

@@ -63,10 +63,10 @@
     "id": "kanban",
     "url": "https://github.com/antennae-space/plugin-kanban",
     "constraint": "^1",
-    "version": "1.0.1",
+    "version": "1.1.0",
     "sha256": {
-      "linux-amd64": "385241907c55cfa27af782735d158d6c28b5400c2764a5c6b44ed98d95ec052a",
-      "linux-arm64": "54142aea9ea39a3ede8708c305c468140b407c06e154e7595b1724bf1efffacd"
+      "linux-amd64": "26561f7bd025fb6b2046b6899cd878f4f9756b405dc1db7ed5776b03ff7c8747",
+      "linux-arm64": "f65df6bcba0f71f7082b308308f273f381d37ec0b48199c5366fbd2dff24abbf"
     }
   }
 ]
