@@ -4,13 +4,16 @@ All notable changes of Web IDE. The release workflow publishes the section of a 
 
 ## [Unreleased]
 
-### Fixed
-
-- **A Supervisor reads and steers the Assistant conversations of a ticket** (AI plugin). With an Assistant grant, `assistant_list`, `assistant_read` and `assistant_send` accept the conversations linked to a ticket of the granted project or worktree, whoever started them: a development opened in the IDE, a `kanban_develop` conversation of a Developer, and a transcript loaded after a pod restart. The grant also keeps its scope: a chat with no ticket, a sub-agent, a chat of a project outside the grant and a delegation the caller does not own stay refused, and the Supervisor gains no shell tool. The conversation steered keeps the tool set of the user's settings.
+## [1.31.0] - 2026-12-03
 
 ### Added
 
+- **A Supervisor launches the Assistant modes it is permitted to use** (AI plugin): `assistant_start` takes `analysis` by default, and an explicit `briefing`, `plan`, `build` or `orchestrator` for a Supervisor with an Assistant grant, in its granted projects and worktrees. The turn runs the same mode as the human Assistant, with the tool set scoped to the project of `cwd`, so every project grant, approval gate and sandbox rule stays: file tools exclude project metadata, symlinks and other projects, shell commands ask for IDE approval, plans and Orchestrator action cards use the IDE controls, and the delegation starts no conversation, no sub-agent, no global instruction and no plugin or host tool. MCP discovery lists only the modes the authenticated caller can use, and the launch answers the conversation and turn ids. Managed ACP delegation stays read-only: `analysis` and its `plan` alias are the only modes a managed ACP Developer can select.
 - **Bounded continuation of long reports** (AI plugin): `assistant_read` and `agent_read` take `offset` beside `last` (the newest entries skipped before the window kept). The reply names the window shown and the `offset` that reads the older part, so a long transcript is read window by window. A delegation report cut at 8 KiB says so and points to the same continuation.
+
+### Fixed
+
+- **A Supervisor reads and steers the Assistant conversations of a ticket** (AI plugin). With an Assistant grant, `assistant_list`, `assistant_read` and `assistant_send` accept the conversations linked to a ticket of the granted project or worktree, whoever started them: a development opened in the IDE, a `kanban_develop` conversation of a Developer, and a transcript loaded after a pod restart. The grant also keeps its scope: a chat with no ticket, a sub-agent, a chat of a project outside the grant and a delegation the caller does not own stay refused, and the Supervisor gains no shell tool. The conversation steered keeps the tool set of the user's settings.
 
 ## [1.30.1] - 2026-11-23
 
