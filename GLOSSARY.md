@@ -371,6 +371,12 @@ How much reasoning a model is asked to do. An ACP agent announces the effort lev
 What the tools of the assistant and those of the MCP share, kept in the core (`pod/assistant`): the definition of a tool, its arguments and result, the console tools, `ask_user`. The rest of the assistant (conversation, prompts, the tools of each mode) is the *engine* of the AI plugin.
 _Avoid_: toolbox, SDK
 
+**Tool Registry**
+The Assistant's index of native definitions and plugin contributions. Each tool has an internal identity made of its owner and canonical name. The registry resolves a model-facing name before authorization and dispatch.
+
+**Legacy catalog**
+The ordered list of tool definitions the Assistant normally sends to a model for a turn. It follows the conversation mode, model options, project capabilities and any MCP grant.
+
 **Agent**
 A coding agent program (Claude Code, Codex, opencode, pi) the IDE runs through ACP, in the Agents tool.
 _Avoid_: CLI agent, external agent; for the assistant

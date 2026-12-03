@@ -2,9 +2,11 @@ package ai
 
 import (
 	"encoding/json"
+	"errors"
 
 	"antennae.space/ide/plugins/ai/engine"
 	"antennae.space/ide/pod/assistant"
+	"antennae.space/ide/pod/commands"
 	"antennae.space/ide/pod/runtime"
 )
 
@@ -19,8 +21,10 @@ func (s *A) listCommandsTool(rt *runtime.Runtime) (assistant.ToolResult, error) 
 	return assistant.OK(text, assistant.Tn(n, "{n} command", "{n} commands", nil)), nil
 }
 
-func (s *A) runSavedTool(r *assistantRun, rt *runtime.Runtime, a assistant.Args, progress func(string)) (assistant.ToolResult, error) {
-	cmd, console, running, err := s.pod.StartSaved(rt, a.Str("id"), a.Bool("restart", false))
+var errSavedCommandRefused = errors.New("saved command refused")
+
+func (s *A) runSavedTool(r *assistantRun, rt *runtime.Runtime, a assistant.Args, check func(commands.Command) error, progress func(string)) (assistant.ToolResult, error) {
+	cmd, console, running, err := s.pod.StartSaved(rt, a.Str("id"), a.Bool("restart", false), check)
 	if err != nil {
 		return assistant.ToolResult{}, err
 	}

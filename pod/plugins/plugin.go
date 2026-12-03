@@ -177,12 +177,10 @@ type Pod interface {
 	// window showing the conversation chat first. With wait, it waits for its answer: window
 	// tells whether a window was there, answered whether it answered in time.
 	UICall(ctx context.Context, project, chat, tool string, args any, wait bool, timeout time.Duration) (res UIResult, window, answered bool)
-	// AssistantTools are the definitions of the assistant tools of the plugins enabled on the
-	// project of rt; RunAssistantTool runs one (found: a plugin has it).
-	AssistantTools(rt *runtime.Runtime) []json.RawMessage
-	RunAssistantTool(ctx context.Context, rt *runtime.Runtime, name string, args json.RawMessage, lang string, opts assistant.Options) (res assistant.ToolResult, found bool, err error)
-	// AssistantToolReadOnly tells whether a plugin has the tool, and whether it changes nothing.
-	AssistantToolReadOnly(name string) (readOnly, found bool)
+	// AssistantTools lists contributions from enabled plugins in catalog order.
+	AssistantTools(rt *runtime.Runtime) []AssistantToolDescriptor
+	// AssistantTool resolves the first contribution with this name, even when disabled.
+	AssistantTool(name string) (AssistantToolDescriptor, bool)
 	// Notify sends a push notification to the devices that want its kind and show no window
 	// (a conversation that ended, a test feedback added to a ticket).
 	Notify(n Note)
@@ -191,7 +189,7 @@ type Pod interface {
 	QuestionsChanged(project, asked string)
 	// The saved commands of a project, as the tools read them, and one started (a console).
 	CommandsText(rt *runtime.Runtime) (text string, n int, err error)
-	StartSaved(rt *runtime.Runtime, id string, restart bool) (cmd commands.Command, console, running string, err error)
+	StartSaved(rt *runtime.Runtime, id string, restart bool, check func(commands.Command) error) (cmd commands.Command, console, running string, err error)
 	// Authorized tells whether an HTTP request carries the token of the pod (a private preview).
 	Authorized(r *http.Request) bool
 	// AdvertiseChanged publishes again what the plugins advertise (Host.Advertise).
@@ -316,6 +314,15 @@ type AssistantTool struct {
 	// content (the others ask there, plugins/ai/assistant_web.go).
 	ReadOnly bool
 	Run      func(ctx context.Context, c Call) (Result, error)
+}
+
+// AssistantToolDescriptor is the pod's view of a contribution. Run checks the current
+// plugin and project again. The model supplies only the arguments.
+type AssistantToolDescriptor struct {
+	Owner    string
+	Def      assistant.Def
+	ReadOnly bool
+	Run      func(context.Context, *runtime.Runtime, json.RawMessage, string, assistant.Options) (assistant.ToolResult, error)
 }
 
 // UsageError tells that the call itself is wrong (a parameter missing or invalid), as the

@@ -17,6 +17,7 @@ import (
 	"antennae.space/ide/plugins/ai/llm"
 	"antennae.space/ide/pod/assistant"
 	"antennae.space/ide/pod/caps"
+	"antennae.space/ide/pod/commands"
 	"antennae.space/ide/pod/console"
 	"antennae.space/ide/pod/fsx"
 	"antennae.space/ide/pod/plugins"
@@ -43,19 +44,42 @@ func fail(r *assistantRun, err error) assistant.ToolResult {
 
 func failf(format string, a ...any) error { return fmt.Errorf(format, a...) }
 
-// assistantTool runs a tool call of the model.
+// assistantTool resolves a Legacy call and dispatches it with the conversation's checks.
 func (s *A) assistantTool(r *assistantRun, ref *runtimeRef, call engine.ToolCall, mode string) (res assistant.ToolResult) {
-	name := call.Function.Name
 	defer func() {
 		if p := recover(); p != nil {
 			res = fail(r, fmt.Errorf("%v", p))
 		}
 	}()
-	var a assistant.Args
-	if err := json.Unmarshal([]byte(orEmpty(call.Function.Arguments)), &a); err != nil {
-		return fail(r, assistant.Usagef("invalid JSON arguments: %.200s", call.Function.Arguments))
-	}
 	r.mu.Lock()
+	dev := r.chat.MCPDevelopment
+	execution := r.chat.SupervisorExecution()
+	analysis := r.chat.Delegation != nil && !dev && !execution
+	r.mu.Unlock()
+
+	var plugin func(string) (plugins.AssistantToolDescriptor, bool)
+	if !dev && !execution && !analysis {
+		plugin = s.pod.AssistantTool
+	}
+	entry, err := assistantTools.resolve(call.Function.Name, plugin)
+	if err != nil {
+		return fail(r, err)
+	}
+	return s.dispatchTool(r, ref, entry, call, mode)
+}
+
+// dispatchTool authorizes and executes a resolved tool with the same arguments.
+func (s *A) dispatchTool(r *assistantRun, ref *runtimeRef, entry toolEntry, call engine.ToolCall, mode string) assistant.ToolResult {
+	call, a, err := entry.prepareToolCall(call)
+	if err != nil {
+		return fail(r, err)
+	}
+	if r.ctx.Err() != nil || !r.checkDelegationGrant() {
+		return assistant.ToolResult{Content: "Canceled by the user.", Status: "denied", Summary: assistant.T("canceled", nil).Raw()}
+	}
+	name := call.Function.Name
+	r.mu.Lock()
+	allowed := mcpAssistantToolAllowed(r.chat, name)
 	tainted := len(r.chat.Tainted) > 0
 	dev := r.chat.MCPDevelopment
 	execution := r.chat.SupervisorExecution()
@@ -63,6 +87,9 @@ func (s *A) assistantTool(r *assistantRun, ref *runtimeRef, call engine.ToolCall
 	ticket := r.chat.Ticket
 	options := opt(r.chat)
 	r.mu.Unlock()
+	if !allowed || entry.id.owner != "" && (dev || execution || analysis) {
+		return assistant.ToolResult{Content: "Tool unavailable in this MCP conversation.", Status: "denied", Summary: assistant.T("not allowed", nil).Raw()}
+	}
 	if analysis {
 		res, err := s.mcpAnalysisFile(ref.rt, name, a)
 		if err != nil {
@@ -105,16 +132,15 @@ func (s *A) assistantTool(r *assistantRun, ref *runtimeRef, call engine.ToolCall
 	if err := s.missingFor(ref.rt, name); err != nil {
 		return fail(r, err)
 	}
-	if !dev && !execution {
-		if readOnly, found := s.pod.AssistantToolReadOnly(name); found && tainted && !readOnly && !s.confirmTool(r, ref.rt.Root, call) {
+	if entry.id.owner != "" {
+		if tainted && !entry.plugin.ReadOnly && !s.confirmTool(r, ref.rt.Root, call) {
 			return toolRefused()
 		}
-		if res, found, err := s.pod.RunAssistantTool(r.ctx, ref.rt, name, []byte(orEmpty(call.Function.Arguments)), r.lang, options); found {
-			if err != nil {
-				return fail(r, err)
-			}
-			return res
+		res, err := entry.plugin.Run(r.ctx, ref.rt, []byte(orEmpty(call.Function.Arguments)), r.lang, options)
+		if err != nil {
+			return fail(r, err)
 		}
+		return res
 	}
 	root := ref.rt.Root
 	which := map[string]string{engine.Plan: "Plan", engine.Briefing: "Briefing", engine.Orchestrator: "Orchestrator"}[mode]
@@ -156,23 +182,11 @@ func (s *A) assistantTool(r *assistantRun, ref *runtimeRef, call engine.ToolCall
 			return assistant.ToolResult{Content: "The user refused this command (" + why + ").", Summary: assistant.T("command refused", nil).Raw(), Status: "denied"}
 		}
 	}
-	// A saved command was written by the user: it runs freely in Build mode, and its builds,
-	// tests and lints in the other modes.
-	if name == "run_saved_command" && (mode != engine.Build || tainted) {
-		if cmd, err := s.findCommand(ref.rt, a.Str("id")); err == nil && (tainted || cmd.Flag != "build" && cmd.Flag != "test" && cmd.Flag != "lint") &&
-			!s.confirm(r, root, engine.Approval{Call: call, Kind: "command", Command: cmd.Command, Tainted: tainted}) {
-			why := which + " mode: only the build, test and lint commands of the project run freely"
-			if tainted {
-				why = "web content is in this conversation: every command asks the user"
-			}
-			return assistant.ToolResult{Content: "The user refused this command (" + why + ").", Summary: assistant.T("command refused", nil).Raw(), Status: "denied"}
-		}
-	}
 	// Typed in a console, a text is a command.
 	if name == "console_input" && tainted && !s.confirm(r, root, engine.Approval{Call: call, Kind: "command", Command: a.Str("text"), Tainted: true}) {
 		return assistant.ToolResult{Content: "The user refused this input (web content is in this conversation: every command asks the user).", Summary: assistant.T("command refused", nil).Raw(), Status: "denied"}
 	}
-	var err error
+	var res assistant.ToolResult
 	switch name {
 	case "web_search":
 		res, err = s.webSearch(r, a)
@@ -237,7 +251,23 @@ func (s *A) assistantTool(r *assistantRun, ref *runtimeRef, call engine.ToolCall
 	case "list_commands":
 		res, err = s.listCommandsTool(ref.rt)
 	case "run_saved_command":
-		res, err = s.runSavedTool(r, ref.rt, a, s.toolProgress(r, call.ID))
+		// In the other modes only builds, tests and lints run freely. Taint
+		// requires approval in every mode. Check the command that will start.
+		check := func(cmd commands.Command) error {
+			free := mode == engine.Build || cmd.Flag == "build" || cmd.Flag == "test" || cmd.Flag == "lint"
+			if (!free || tainted) && !s.confirm(r, root, engine.Approval{Call: call, Kind: "command", Command: cmd.Command, Tainted: tainted}) {
+				return errSavedCommandRefused
+			}
+			return nil
+		}
+		res, err = s.runSavedTool(r, ref.rt, a, check, s.toolProgress(r, call.ID))
+		if errors.Is(err, errSavedCommandRefused) {
+			why := which + " mode: only the build, test and lint commands of the project run freely"
+			if tainted {
+				why = "web content is in this conversation: every command asks the user"
+			}
+			return assistant.ToolResult{Content: "The user refused this command (" + why + ").", Summary: assistant.T("command refused", nil).Raw(), Status: "denied"}
+		}
 	case "read_console":
 		res, err = assistant.ReadConsole(ref.rt, a.Str("console_id"), a.Num("lines"))
 	case "console_input":

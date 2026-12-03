@@ -1,7 +1,6 @@
 package ai
 
 import (
-	"encoding/json"
 	"strings"
 
 	"antennae.space/ide/lib/i18n"
@@ -39,22 +38,18 @@ func (s *A) missingFor(rt *runtime.Runtime, tool string) error {
 
 // offered drops the definitions of the tools whose capability the project of rt lacks, and
 // generate_image without an image model.
-func (s *A) offered(rt *runtime.Runtime, defs []json.RawMessage) []json.RawMessage {
+func (s *A) offered(rt *runtime.Runtime, defs []engine.Def) []engine.Def {
 	out := defs[:0:0]
 	for _, d := range defs {
-		var f struct {
-			Function struct{ Name string } `json:"function"`
-		}
-		_ = json.Unmarshal(d, &f)
-		if engine.WebTools[f.Function.Name] && s.LLM.WebConfig().Search == "" {
+		if engine.WebTools[d.Name] && s.LLM.WebConfig().Search == "" {
 			continue
 		}
-		if f.Function.Name == engine.GenerateImageDef.Name {
+		if d.Name == engine.GenerateImageDef.Name {
 			if server, _ := s.LLM.ImageDefault(); server == "" {
 				continue
 			}
 		}
-		if s.missingFor(rt, f.Function.Name) == nil {
+		if s.missingFor(rt, d.Name) == nil {
 			out = append(out, d)
 		}
 	}

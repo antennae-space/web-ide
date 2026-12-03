@@ -180,7 +180,7 @@ func TestWebSearch(t *testing.T) {
 	offered := func() int {
 		n := 0
 		for _, d := range s.offered(rt, engine.ToolsFor(engine.Plan, nil, false, false, false)) {
-			if strings.Contains(string(d), `"web_search"`) || strings.Contains(string(d), `"web_fetch"`) {
+			if d.Name == "web_search" || d.Name == "web_fetch" {
 				n++
 			}
 		}

@@ -63,24 +63,6 @@ func mcpAssistantToolAllowed(c *engine.Chat, name string) bool {
 	}
 }
 
-// Start from the standard Assistant definitions, then apply the caller's
-// existing resource boundary. Dispatch checks the same boundary.
-func mcpScopedDefs(c *engine.Chat, defs []json.RawMessage) []json.RawMessage {
-	if c.MCPProject == "" && c.Delegation == nil && !c.MCPTextOnly && !c.MCPDevelopment {
-		return defs
-	}
-	var out []json.RawMessage
-	for _, d := range defs {
-		var f struct {
-			Function struct{ Name string } `json:"function"`
-		}
-		if json.Unmarshal(d, &f) == nil && mcpAssistantToolAllowed(c, f.Function.Name) {
-			out = append(out, d)
-		}
-	}
-	return out
-}
-
 // Analysis reads through an os.Root, so a path swapped after validation cannot
 // leave the worktree. The registered project check also excludes nested projects.
 func (s *A) mcpAnalysisFile(rt *runtime.Runtime, name string, a assistant.Args) (assistant.ToolResult, error) {

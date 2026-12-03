@@ -55,12 +55,23 @@ func (s *Server) commandsText(rt *runtime.Runtime) (string, int, error) {
 // startSaved runs a saved command for a model: the console started, or the text answered
 // when it runs already (restart not asked).
 func (s *Server) startSaved(rt *runtime.Runtime, id string, restart bool) (commands.Command, string, string, error) {
+	return s.startSavedChecked(rt, id, restart, nil)
+}
+
+// Use the same command for the check and the start, even if its definition changes while
+// the Assistant waits for an answer.
+func (s *Server) startSavedChecked(rt *runtime.Runtime, id string, restart bool, check func(commands.Command) error) (commands.Command, string, string, error) {
 	if strings.TrimSpace(id) == "" {
 		return commands.Command{}, "", "", assistant.Usagef("id is missing (see list_commands)")
 	}
 	cmd, err := s.findCommand(rt, id)
 	if err != nil {
 		return cmd, "", "", err
+	}
+	if check != nil {
+		if err := check(cmd); err != nil {
+			return cmd, "", "", err
+		}
 	}
 	r, err := s.runSaved(rt, cmd, restart, "")
 	if err != nil {
