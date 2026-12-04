@@ -4,6 +4,27 @@ All notable changes of Web IDE. The release workflow publishes the section of a 
 
 ## [Unreleased]
 
+## [1.33.0] - 2026-12-04
+
+### Added
+
+- **Notification feed (#364).** The pod saves notifications before it attempts Web Push. In Settings > Notifications, a browser can read missed notifications after it reconnects. Each viewer keeps their own read state, and the pod checks project access when a viewer opens an entry.
+
+### Changed
+
+- **Assistant tool dispatch (#278).** A shared registry resolves native and plugin tools before the Assistant checks access and runs them. The existing tool catalog stays in order for each mode and project scope.
+- **Assistant approvals (#259).** The Assistant asks before accessing known credential paths and before running commands that the shell guard flags as sensitive. Each edit outside the project and scratch folder requires its own approval.
+
+### Fixed
+
+- **Assistant delegation recovery (#371).** The pod records interrupted delegations after a restart. The owning MCP caller can resume a failed or cancelled turn from its last completed step under the current grant and the saved project scope.
+- **ACP session visibility (#361).** The Agents tool in the main project lists sessions from its registered worktrees. This fix was already on main after v1.32.0.
+- **Browser test fixtures (#271).** The Greet fixtures require explicit MCP grants and retain the write approval checks. The LSP test checks the Structure menu order. The Assistant and projects tests wait for the changed file row and the saved worktree order.
+
+### Verification
+
+The five browser suites changed by #271 passed in local fixture runs. The local six-shard browser matrix recorded failures. GitHub reports browser CI separately from the Release workflow.
+
 ## [1.32.0] - 2026-12-03
 
 ### Added
