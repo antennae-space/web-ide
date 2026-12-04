@@ -47,6 +47,7 @@ func (s *Session) questionsChanged(asked bool) {
 	data := map[string]any{"session": s.info.ID}
 	if asked {
 		data["asked"] = s.info.Title
+		data["index"] = len(s.th.Entries) - 1
 	}
 	s.m.emit("questions.changed", data)
 }

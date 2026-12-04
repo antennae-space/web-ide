@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"strconv"
 	"time"
 
 	"antennae.space/ide/lib/i18n"
@@ -93,8 +92,7 @@ func init() { mcpTools = append(mcpTools, mcpAskTool) }
 // newMCPAsk puts questions of an MCP client in the Questions tool of its project.
 func (s *Server) newMCPAsk(sc mcpScope, qs []assistant.Question, context, owner string) *mcpAsk {
 	s.asks.mu.Lock()
-	s.asks.next++
-	id := "mcp:" + strconv.Itoa(s.asks.next)
+	id := "mcp:" + assistant.NewID()
 	title := sc.here.Name()
 	if sc.ticket != 0 {
 		title = fmt.Sprintf("#%d · %s", sc.ticket, title)
@@ -103,7 +101,8 @@ func (s *Server) newMCPAsk(sc mcpScope, qs []assistant.Question, context, owner 
 		q: Question{ID: id, Source: "mcp", Project: sc.here.ID, Name: "Claude Code", Title: title, Kind: "ask", Questions: qs, Last: context, Time: time.Now().UnixMilli()}}
 	s.asks.items[id] = a
 	s.asks.mu.Unlock()
-	s.questionsChanged(sc.root.ID, title)
+	s.questionsChanged(sc.root.ID, "")
+	s.notifyQuestion(sc.here.ID, "questions", id)
 	return a
 }
 

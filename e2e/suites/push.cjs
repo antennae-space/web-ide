@@ -19,7 +19,8 @@ const PHRASE = 'lecture vapor excuse note pledge rough bundle start regular burd
 
 // The fake push service, with the keys of the subscription it made: the suite decrypts what the
 // pod sends.
-const push = pushService()
+let pushStatus = 201
+const push = pushService(() => pushStatus)
 const { endpoint, received } = push
 
 // The fake model server: one answer per message.
@@ -136,10 +137,17 @@ run(
     const done = await waitFor(() => received.find((r) => r.payload?.title === 'The assistant finished'), 20000)
     assert(done, 'a hidden device is notified when the assistant turn ends')
     const url = done?.payload?.url ?? ''
-    const open = decodeURIComponent(new URLSearchParams(url.split('#')[1] ?? '').get('open') ?? '')
-    assert(url.startsWith(`/#pod=${POD_ID}&open=`) && /^\/project\/[^?]+\?chat=\w+/.test(open), 'the notification opens the conversation: ' + url)
+    const open = new URLSearchParams(url.split('#')[1] ?? '').get('open') ?? ''
+    assert(url.startsWith(`/#pod=${POD_ID}&open=`) && /^\/project\/[^?]+\?notification=[a-f0-9]{32}$/.test(open), 'the notification carries an opaque link: ' + url)
     assert(done?.payload?.body.includes('demo') && done.topic === done.payload.tag, 'it names the project, its topic is the conversation: ' + done?.payload?.body)
-    const chatId = open.split('chat=')[1]
+    const projectPath = open.split('?')[0]
+    const openFeed = async (target, count) => {
+      await target.click('.menubar button[title^="Settings"]')
+      await target.click('.settings-nav button:has-text("Notifications")')
+      const rows = target.locator('[data-testid=feed] .feed-row')
+      await rows.nth(count - 1).waitFor()
+      return rows
+    }
 
     // The Service Worker shows it, and a click opens the conversation in the app.
     await app.evaluate(() => {
@@ -182,17 +190,61 @@ run(
     const base = new URL(back.url()).pathname.match(/^\/pod\/[^/]+/)?.[0]
     assert(base, 'the relay frame names the paired pod')
     const path = base + open
-    const local = await browser.newContext()
+    const rows = await openFeed(back, 2)
+    assert(await rows.count() === 2, 'the two turns have separate entries despite visible push suppression and a shared topic')
+    const visibleId = await rows.nth(1).getAttribute('data-testid')
+    const hiddenId = await rows.first().getAttribute('data-testid')
+    await back.click('.modal-settings .modal-head button')
+
+    // Reject delivery at the fake push service. It receives the ciphertext, and the feed keeps the note.
+    pushStatus = 503
+    await back.evaluate(() => {
+      Object.defineProperty(document, 'hidden', { configurable: true, get: () => true })
+      document.dispatchEvent(new Event('visibilitychange'))
+    })
+    await back.fill('.ai-composer .ed-content', 'Failed delivery fixture')
+    await back.click('[data-testid=send]')
+    assert(await waitFor(() => received.length === 3), 'the push service receives the failed delivery')
+    const afterFailure = await openFeed(back, 3)
+    assert(await afterFailure.count() === 3, 'one feed entry survives the rejected push')
+    const failedId = await afterFailure.first().getAttribute('data-testid')
+    await back.click('.modal-settings .modal-head button')
+
+    // The local pod owner reads without push permission. Two tabs converge on one read state.
+    const local = await browser.newContext({ locale: 'en-US' })
     try {
       const cold = await local.newPage()
       await cold.goto(process.env.E2E_URL + path)
       await cold.locator('[name=token]').fill(process.env.E2E_TOKEN)
       await cold.getByRole('button', { name: 'Open', exact: true }).click()
       await cold.locator('.ai-msg.user:has-text("Hidden window")').waitFor()
-      assert(new URL(cold.url()).pathname === open.split('?')[0], 'the relay project path works on the local origin')
+      assert(new URL(cold.url()).pathname === projectPath, 'an opaque link opens on the pod origin')
+      const second = await local.newPage()
+      await second.goto(process.env.E2E_URL + projectPath)
+      await second.waitForSelector('.menubar')
+      const firstRows = await openFeed(cold, 3)
+      const secondRows = await openFeed(second, 3)
+      for (const list of [firstRows, secondRows]) {
+        assert(await list.count() === 3 && await list.nth(2).getAttribute('data-testid') === visibleId, 'the feed replays with the original IDs')
+      }
+      await firstRows.locator('[data-testid^="feed-read-"]').first().click()
+      await second.locator(`[data-testid="${failedId}"] [data-testid^="feed-read-"]`).waitFor({ state: 'hidden' })
+      assert(await second.locator('[data-testid=feed] b').innerText() === '2', 'the other tab converges on the same read state')
+
+      // An older entry opens the same conversation after a new turn and a pod restart.
+      const reconnected = second.waitForEvent('websocket', { predicate: (socket) => socket.url().endsWith('/ws') })
+      execFileSync('bash', [process.env.E2E_RESTART_POD])
+      await reconnected
+      const restored = secondRows
+      await restored.nth(2).waitFor()
+      assert(await restored.count() === 3 && await restored.nth(1).getAttribute('data-testid') === hiddenId, 'the pod restores all stable IDs after restart')
+      assert(await second.locator('[data-testid=feed] b').innerText() === '2', 'the pod restores the read state')
+      await restored.nth(2).locator('[data-testid^="feed-open-"]').click()
+      await second.locator('.ai-msg.user:has-text("Shown window")').waitFor()
     } finally {
       await local.close()
     }
+
     await page.evaluate(async () => {
       localStorage.removeItem('webide.relay.pod')
       await Promise.all((await navigator.serviceWorker.getRegistrations()).map((reg) => reg.unregister()))
@@ -206,7 +258,7 @@ run(
     // The relay base and its log hold no title nor project name.
     const relayFiles = fs.readdirSync(process.env.E2E_RELAY_DATA).filter((f) => f.startsWith('relay.db'))
     const dump = Buffer.concat([...relayFiles.map((f) => fs.readFileSync(`${process.env.E2E_RELAY_DATA}/${f}`)), fs.readFileSync(process.env.E2E_RELAY_LOG)])
-    const leaks = ['The assistant finished', 'Notifications work', 'Hidden window', 'demo', chatId].filter((w) => dump.includes(w))
+    const leaks = ['The assistant finished', 'Notifications work', 'Hidden window', 'Failed delivery fixture', 'demo'].filter((w) => dump.includes(w))
     assert(leaks.length === 0 && received.every((r) => !r.raw.includes('demo')), 'the relay base and log hold no payload in clear: ' + leaks.join(', '))
 
     llm.closeAllConnections()

@@ -1,10 +1,9 @@
-// Settings > Notifications, on the relay origin: push notifications of this device (Web Push
-// through the relay, encrypted by the pod), a switch per kind, and a test.
-import { createSignal, For, onMount, Show } from 'solid-js'
-import { request } from '../pod/rpc'
-import { disablePush, enablePush, pushMissing, pushSetting, relayDevice } from '../pod/push'
+// Settings > Notifications shows the pod feed and the browser’s Web Push settings.
+import { createSignal, For, onCleanup, onMount, Show } from 'solid-js'
+import { on, request } from '../pod/rpc'
+import { clearFeed, disablePush, enablePush, feedCursor, feedEntries, feedUnread, loadFeed, markFeedRead, openFeedEntry, pushMissing, pushSetting, relayDevice } from '../pod/push'
 import { errorToast, toast } from '../ui/toast'
-import { t } from '../i18n'
+import { fmtDate, onLangChange, t } from '../i18n'
 
 type Status = { available: boolean; subscribed?: boolean; kinds: string[]; choices?: Record<string, boolean>; sub?: string }
 
@@ -21,7 +20,21 @@ export function Notifications() {
   const [busy, setBusy] = createSignal(false)
   const missing = pushMissing()
   const refresh = async () => setStatus(await request<Status>('push.status', { device: relayDevice() }))
-  onMount(() => void refresh().catch(errorToast))
+  const [feedError, setFeedError] = createSignal('')
+  const refreshFeed = (cursor = '') => {
+    setFeedError('')
+    void loadFeed(cursor).catch((err: Error) => setFeedError(err.message))
+  }
+  onMount(() => {
+    void refresh().catch(errorToast)
+    refreshFeed()
+  })
+  onCleanup(on('notify.changed', () => refreshFeed()))
+  onCleanup(on('project.closed', () => refreshFeed()))
+  onCleanup(on('pod.reconnected', () => refreshFeed()))
+  onCleanup(on('pod.disconnected', clearFeed))
+  onCleanup(clearFeed)
+  onCleanup(onLangChange(() => refreshFeed()))
 
   const run = async (f: () => Promise<unknown>, done?: string) => {
     setBusy(true)
@@ -77,6 +90,35 @@ export function Notifications() {
           </div>
         </Show>
       </Show>
+      <div class="form" data-testid="feed">
+        <p class="muted small">
+          {t('Unread')} <b>{feedUnread()}</b>
+        </p>
+        <For each={feedEntries()}>
+          {(e) => (
+            <div class="feed-row" data-testid={`feed-${e.id}`}>
+              <button class="link" data-testid={`feed-open-${e.id}`} onClick={() => void openFeedEntry(e).catch(errorToast)}>
+                {e.title}
+              </button>
+              <p class="muted small">{e.body} · {fmtDate(e.created * 1000)}</p>
+              <Show when={!e.read}>
+                <button class="btn" data-testid={`feed-read-${e.id}`} onClick={() => void markFeedRead(e.id).catch(errorToast)}>
+                  {t('Mark read')}
+                </button>
+              </Show>
+            </div>
+          )}
+        </For>
+        <Show when={feedCursor()}>
+          <button class="btn" onClick={() => refreshFeed(feedCursor())}>{t('Load older notifications')}</button>
+        </Show>
+        <Show when={feedError()}>
+          <p role="status">{feedError()}</p>
+        </Show>
+        <Show when={!feedEntries().length && !feedError()}>
+          <p class="muted">{t('No notification yet.')}</p>
+        </Show>
+      </div>
     </section>
   )
 }

@@ -81,6 +81,9 @@ func (s *Server) registerWorktrees() {
 		s.mu.Unlock()
 		if fresh {
 			rt.Attach()
+			if s.Notify != nil {
+				c.push("notify.changed", nil)
+			}
 		}
 		v, _ := s.Projects.Get(a.ID)
 		return map[string]any{

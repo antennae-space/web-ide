@@ -211,7 +211,6 @@ func main() {
 		srv.Static = os.DirFS(*static)
 	}
 	srv.Keeper = dialKeeper(*keeperPath, st.Path("keeper.sock"))
-	srv.Init()
 
 	// Remote access: one outbound link to the relay (no port to open). The pod id and its
 	// secret live in relay.json (0600); the token is proved inside the tunnel, never to the
@@ -222,6 +221,8 @@ func main() {
 	// but no account and stays in token mode. The relay link and the LAN link share it.
 	podID, err := identity.Open(st.Dir())
 	check(err)
+	srv.FeedIdentity = podID
+	srv.Init()
 	if *lanAddr != "" {
 		cfg.LAN.Addr = *lanAddr
 	}

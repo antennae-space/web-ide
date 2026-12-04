@@ -16,6 +16,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"antennae.space/ide/lib/i18n"
+	"antennae.space/ide/pod/assistant"
 	"antennae.space/ide/pod/plugins"
 	"antennae.space/ide/pod/plugins/install"
 	"antennae.space/ide/pod/runtime"
@@ -238,7 +239,6 @@ func (s *Server) allowDestination(ctx context.Context, rt *runtime.Runtime, e pl
 // Questions tool of the project, as ask_user's.
 type podAskRegistry struct {
 	mu    sync.Mutex
-	next  int
 	items map[string]*podAsk
 }
 
@@ -255,13 +255,17 @@ func (r *podAskRegistry) ask(ctx context.Context, s *Server, root string, q plug
 	if r.items == nil {
 		r.items = map[string]*podAsk{}
 	}
-	r.next++
-	q.ID = "pod:" + strconv.Itoa(r.next)
+	q.ID = "pod:" + assistant.NewID()
 	q.Time = time.Now().UnixMilli()
 	a := &podAsk{root: root, q: q, done: make(chan string, 1)}
 	r.items[q.ID] = a
 	r.mu.Unlock()
-	s.questionsChanged(root, q.Name)
+	s.questionsChanged(root, "")
+	project := q.Project
+	if project == "" {
+		project = root
+	}
+	s.notifyQuestion(project, "questions", q.ID)
 	defer func() {
 		r.mu.Lock()
 		delete(r.items, q.ID)

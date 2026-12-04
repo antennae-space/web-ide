@@ -55,27 +55,28 @@ func (s *Server) questionsOn(root, plugin string) bool {
 	return rt == nil || s.pluginOn(rt, plugin)
 }
 
-// questionsChanged tells the windows of the root of a project that its questions changed;
-// asked names who just asked one (a push notification).
+// questionsChanged refreshes the Questions tool in the project and its worktrees.
 func (s *Server) questionsChanged(projectID, asked string) {
 	root := s.questionRoot(projectID)
 	s.emitFamily(root, "questions.changed", map[string]string{"project": root})
 	if asked != "" {
-		s.notifyQuestion(root, asked)
+		s.notifyQuestion(projectID, "questions", "")
 	}
 }
 
-// notifyQuestion: an agent asks the user (an ACP session, an MCP client).
-func (s *Server) notifyQuestion(root, who string) {
-	name := s.projectName(root)
-	go s.notify(plugins.Note{Kind: push.Asks, Path: "/project/" + url.PathEscape(root) + "?questions", Tag: "questions-" + root, Urgency: "high",
-		Text: func(lang string) (string, string) { return i18n.T(lang, "The agent needs you"), name + " · " + who }})
+// notifyQuestion uses the ID from the producer. Older plugin backends can signal a
+// new question without an ID, in which case the link opens the Questions tool.
+func (s *Server) notifyQuestion(project, source, id string) {
+	name := s.projectName(project)
+	path := "/project/" + url.PathEscape(project) + "?questions=" + url.QueryEscape(id)
+	go s.notify(plugins.Note{Kind: push.Asks, Path: path, Tag: "questions-" + s.questionRoot(project), Urgency: "high",
+		Source: source, Event: id, Project: project, Ref: id,
+		Text: func(lang string) (string, string) { return i18n.T(lang, "The agent needs you"), name }})
 }
 
 // askRegistry holds the questions of the MCP tool ask_user waiting for the user.
 type askRegistry struct {
 	mu    sync.Mutex
-	next  int
 	items map[string]*mcpAsk
 }
 

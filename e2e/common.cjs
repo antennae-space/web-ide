@@ -239,7 +239,7 @@ function decryptPush(buf, ua, auth) {
  * the port run.sh gives, records every POST it gets and decrypts its body with the keys of the
  * subscription it made — a suite replaces the subscription of the browser with that one (an
  * endpoint the relay lets through with -push-test-endpoint). */
-exports.pushService = () => {
+exports.pushService = (status = () => 201) => {
   const port = Number(process.env.E2E_PUSH_PORT)
   const ua = crypto.createECDH('prime256v1')
   ua.generateKeys()
@@ -255,7 +255,7 @@ exports.pushService = () => {
       payload = JSON.parse(decryptPush(body, ua, auth))
     } catch {}
     received.push({ path: req.url, vapid: vapidOK(req.headers.authorization), encoding: req.headers['content-encoding'], topic: req.headers.topic, raw: body, payload })
-    res.writeHead(201).end()
+    res.writeHead(status()).end()
   })
   return {
     server,

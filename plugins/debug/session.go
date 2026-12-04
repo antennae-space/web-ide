@@ -451,8 +451,9 @@ func (m *Manager) notifyStop(s *Session, file string, line int) {
 	}
 	name := m.rt.P.Name()
 	pod.Notify(plugins.Note{Kind: push.Debug, Path: "/project/" + url.PathEscape(m.rt.P.ID), Tag: "debug-" + s.ID, Urgency: "high",
+		Source: "debug", Project: m.rt.P.ID, Ref: s.ID,
 		Text: func(lang string) (string, string) {
-			return i18n.T(lang, "The program stopped"), i18n.T(lang, "Stopped at %s", where) + " · " + name + " · " + s.Name
+			return i18n.T(lang, "The program stopped"), i18n.T(lang, "Stopped at %s", where) + " · " + name
 		}})
 }
 

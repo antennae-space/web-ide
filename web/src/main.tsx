@@ -3,7 +3,7 @@ import { Match, onMount, Switch } from 'solid-js'
 import './styles.css'
 import { startPod } from './pod/rpc'
 import { loadMark } from './pod/loadJournal'
-import { installPush, installVisibility } from './pod/push'
+import { followNotification, installPush, installVisibility } from './pod/push'
 import { loadSettings } from './state/settings'
 import { detectLayout, installKeyHandler } from './keys/bindings'
 import { installMouseNav } from './keys/mouse'
@@ -13,7 +13,7 @@ import { Home } from './pages/Home'
 import { ProjectPage } from './pages/ProjectPage'
 import { DetachedConsole, DetachedEditor, DetachedTool } from './pages/Detached'
 import { Overlays } from './ui/overlay'
-import { Toasts } from './ui/toast'
+import { errorToast, Toasts } from './ui/toast'
 import { SettingsHost } from './settings/SettingsModal'
 import { ConflictHost } from './conflict/ConflictDialog'
 
@@ -24,6 +24,8 @@ function App() {
     installVisibility() // its first report waits for the connection
     installPush() // a pod this window reaches later gets this device's subscription
     startPod()
+    const notification = new URLSearchParams(location.search).get('notification')
+    if (notification && route().name === 'home') void followNotification(notification).catch(errorToast)
     loadSettings()
     detectLayout()
     installKeyHandler()

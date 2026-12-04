@@ -8,17 +8,21 @@ import (
 	"antennae.space/ide/pod/push"
 )
 
-// notifyChat sends the push notification of a turn of a root conversation that ended (asks:
-// it waits for the user).
-func (s *A) notifyChat(asks bool, root, chatID, title string) {
+// notifyChat records a turn or approval using the conversation as its destination.
+func (s *A) notifyChat(asks bool, r *assistantRun, event string) {
 	kind, head, urgency := push.Finished, "The assistant finished", "normal"
 	if asks {
 		kind, head, urgency = push.Asks, "The assistant needs you", "high"
 	}
-	name, _, _ := s.pod.Project(root)
-	if name == "" {
-		name = root
+	name := r.root
+	if p, ok := s.Projects.Get(r.root); ok {
+		name = p.Name()
 	}
-	s.pod.Notify(plugins.Note{Kind: kind, Path: "/project/" + url.PathEscape(root) + "?chat=" + url.QueryEscape(chatID), Tag: chatID, Urgency: urgency,
-		Text: func(lang string) (string, string) { return i18n.T(lang, head), name + " · " + title }})
+	project := r.project
+	if project == "" {
+		project = r.root
+	}
+	s.pod.Notify(plugins.Note{Kind: kind, Path: "/project/" + url.PathEscape(project) + "?chat=" + url.QueryEscape(r.id), Tag: r.id, Urgency: urgency,
+		Source: "assistant", Event: r.id + ":" + event, Project: project, Ref: r.id,
+		Text: func(lang string) (string, string) { return i18n.T(lang, head), name }})
 }

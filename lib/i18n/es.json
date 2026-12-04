@@ -277,5 +277,11 @@
   "the worktree path conflicts with a registered project: %s": "la ruta del worktree entra en conflicto con un proyecto registrado: %s",
   "worktree.register: owner, the number of its ticket": "worktree.register: owner, el número de su ticket",
   "%s is not a method of the bridge of %s": "%s no es un método del puente de %s",
-  "%s is not a project of this one": "%s no es un proyecto de este"
+  "%s is not a project of this one": "%s no es un proyecto de este",
+  "this pod has no notification feed": "este pod no tiene historial de notificaciones",
+  "notification not found": "notificación no encontrada",
+  "could not save notification read state": "No se pudo guardar el estado de lectura de la notificación",
+  "invalid notification event": "Evento de notificación no válido",
+  "invalid notification link": "Enlace de notificación no válido",
+  "Project notification": "Notificación del proyecto"
 }

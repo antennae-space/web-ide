@@ -106,6 +106,10 @@ _Avoid_: keychain
 **Settings sync**
 The pods of one account share their settings through the relay, which stores only ciphertext.
 
+**Notification feed**
+The notes the pod keeps, committed before any push: a window that was away, a device with a kind off, and a device whose push failed all read the same entries back, with the read state of each viewer.
+_Avoid_: inbox, history, log
+
 ## Projects and the window
 
 **Project**

@@ -1038,5 +1038,9 @@
   "Opening the project": "Ouverture du projet",
   "This step takes longer than usual.": "Cette étape prend plus de temps que d’habitude.",
   "Extensions loading": "Extensions en cours de chargement",
-  "Extensions {done}/{all}": "Extensions {done}/{all}"
+  "Extensions {done}/{all}": "Extensions {done}/{all}",
+  "Unread": "Non lues",
+  "Mark read": "Marquer comme lue",
+  "No notification yet.": "Aucune notification pour le moment.",
+  "Load older notifications": "Afficher les notifications précédentes"
 }
