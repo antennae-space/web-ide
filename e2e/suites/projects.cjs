@@ -2,6 +2,7 @@
 // the worktrees, a branch opened in its own worktree and window.
 const fs = require('fs')
 const { execSync } = require('child_process')
+const { setTimeout: delay } = require('timers/promises')
 const { run, openProject, open, assert, WS, OUT } = require('../common.cjs')
 
 const favicon = (page) => page.evaluate(() => decodeURIComponent(document.querySelector('link[rel="icon"]').href))
@@ -300,7 +301,6 @@ run(async ({ page, ctx }) => {
   await page.waitForSelector(`.explorer .tree-row[data-path="${wt2}/second.txt"]`, { timeout: 5000 })
   await page.dblclick(`.explorer .tree-row[data-path="${wt2}/second.txt"]`)
   await page.waitForSelector('.tab:has-text("second.txt") [data-testid=worktree-chip]')
-  await page.waitForTimeout(1200) // the session is pushed after 400 ms and written after 500 ms
   const projectId = decodeURIComponent(new URL(page.url()).pathname.split('/project/')[1].split('/')[0])
   const projects = JSON.parse(fs.readFileSync(`${process.env.E2E_DATA}/projects.json`, 'utf8'))
   const idOf = (p) => projects.find((x) => x.path === p)?.id
@@ -308,8 +308,22 @@ run(async ({ page, ctx }) => {
   const secondId = idOf(wt2)
   assert(featureId && secondId, 'both worktrees registered')
   const stateFile = `${process.env.E2E_DATA}/desks/${projectId}.json`
-  const state = JSON.parse(fs.readFileSync(stateFile, 'utf8'))
-  assert(JSON.stringify(state.attached) === JSON.stringify([featureId, secondId]), 'both worktrees attached in the session order: ' + JSON.stringify(state.attached))
+  // #205 restores the worktrees in session order. The page and the pod both defer the save.
+  const waitForAttached = async (ids, description) => {
+    const expected = JSON.stringify(ids)
+    const deadline = Date.now() + 15000
+    let actual
+    do {
+      actual = JSON.stringify(JSON.parse(fs.readFileSync(stateFile, 'utf8')).attached)
+      if (actual === expected) {
+        assert(true, `${description}: ${actual}`)
+        return
+      }
+      await delay(100)
+    } while (Date.now() < deadline)
+    throw new Error(`${description}: expected ${expected}, found ${actual} in ${stateFile}`)
+  }
+  await waitForAttached([featureId, secondId], 'both worktrees attached in the session order')
 
   await page.reload()
   await page.waitForSelector('.menubar', { timeout: 10000 })
@@ -317,8 +331,7 @@ run(async ({ page, ctx }) => {
   assert((await page.textContent('[data-testid=branch-selector]')).includes('second'), 'the second worktree is shown again')
   await page.waitForSelector('.tab:has-text("second.txt") [data-testid=worktree-chip]', { timeout: 8000 })
   assert(await page.isVisible('.tab:has-text("feature.txt")') && await page.isVisible('.tab:has-text("main.txt")'), 'tabs of the three worktrees restored')
-  const state2 = JSON.parse(fs.readFileSync(stateFile, 'utf8'))
-  assert(JSON.stringify(state2.attached) === JSON.stringify([featureId, secondId]), 'the session order is kept after the reload: ' + JSON.stringify(state2.attached))
+  await waitForAttached([featureId, secondId], 'the session order is kept after the reload')
 
   // A worktree removed between two opens is dropped, without blocking the opening: the window
   // is closed while the pod removes it, so no project.closed event reaches an open window.
@@ -348,9 +361,7 @@ run(async ({ page, ctx }) => {
   page = await ctx.newPage()
   await page.goto(projectUrl)
   await page.waitForSelector('.menubar', { timeout: 10000 })
-  await page.waitForTimeout(1200) // the drop is pushed after 400 ms and written after 500 ms
-  const state3 = JSON.parse(fs.readFileSync(stateFile, 'utf8'))
-  assert(!state3.attached.includes(secondId) && state3.attached.includes(featureId), 'only the gone worktree is dropped: ' + JSON.stringify(state3.attached))
+  await waitForAttached([featureId], 'only the gone worktree is dropped')
   assert(await page.isVisible('.tab:has-text("feature.txt")'), 'the remaining worktree stays restored')
   assert((await page.textContent('[data-testid=branch-selector]')).includes('main'), 'the window is back on the main folder')
   // The remaining worktree is shown again, as the rest of the suite expects.

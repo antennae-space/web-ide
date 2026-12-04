@@ -156,7 +156,7 @@ exports.text = (page) => page.evaluate(() => document.querySelector('.pane.activ
 
 // Install an explicit grant for the demo after the browser registers it.
 const mcpTokens = { developer: crypto.randomBytes(32).toString('hex'), supervisor: crypto.randomBytes(32).toString('hex'), observer: crypto.randomBytes(32).toString('hex') }
-exports.mcpToken = (profile = 'developer') => {
+exports.mcpToken = (profile = 'developer', pluginTools = { hello: ['hello_greet'], alpha: ['alpha_where'] }) => {
   const data = process.env.E2E_DATA
   const projects = JSON.parse(fs.readFileSync(path.join(data, 'projects.json'), 'utf8'))
   const demo = projects.find((p) => p.path === path.join(exports.WS, 'demo') && !p.parent)
@@ -166,7 +166,7 @@ exports.mcpToken = (profile = 'developer') => {
     tokenSha256: crypto.createHash('sha256').update(token).digest('hex'),
     projects: { [demo.id]: true },
     assistant: name !== 'supervisor',
-    pluginTools: name === 'developer' ? { hello: ['hello_greet'], alpha: ['alpha_where'] } : undefined,
+    pluginTools: name === 'developer' ? pluginTools : undefined,
   }]))
   const file = path.join(data, 'mcp-clients.json')
   fs.writeFileSync(file + '.tmp', JSON.stringify(grants), { mode: 0o600 })

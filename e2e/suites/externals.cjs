@@ -12,7 +12,7 @@ const path = require('path')
 const http = require('http')
 const net = require('net')
 const { execFileSync } = require('child_process')
-const { run, openProject, assert, mcp, WS, showMenus } = require('../common.cjs')
+const { run, openProject, addProjectFolder, assert, mcp, mcpToken, WS, showMenus } = require('../common.cjs')
 
 const lockFile = path.join(WS, '..', 'data', 'plugins.lock')
 const readLock = () => (fs.existsSync(lockFile) ? JSON.parse(fs.readFileSync(lockFile, 'utf8')).plugins : {})
@@ -116,7 +116,7 @@ ide.register({
 // The echo server the backend reaches through a connection the pod opens for it (#143).
 let echoPort = 0
 
-run(async ({ page, errors }) => {
+run(async ({ page, ctx, errors }) => {
   const echo = net.createServer((sock) => sock.on('data', (d) => sock.write(d)))
   await new Promise((r) => echo.listen(0, '127.0.0.1', r))
   echoPort = echo.address().port
@@ -264,7 +264,18 @@ run(async ({ page, errors }) => {
   assert(got.key === 'blocked' && got.net === 'blocked' && got.project === 'ok', 'the backend is confined: ' + JSON.stringify(got))
   got = await answer('core')
   assert(got.startsWith('refused') && got.includes('fs.list is not granted to Greet'), 'a core call of the backend without its grant: ' + got)
-  const tool = await mcp('greet_hello', {})
+  // #284 requires an explicit Developer grant for each plugin tool on the demo project.
+  const denied = await mcp('greet_hello', {})
+  assert(denied.result?.isError && denied.result.content[0]?.text.includes('tool is unavailable to this MCP profile'), 'Greet requires an explicit MCP tool grant: ' + JSON.stringify(denied))
+  const greetToken = mcpToken('developer', { greet: ['greet_hello', 'greet_count', 'greet_write'] })
+  const other = await ctx.newPage()
+  await other.goto(process.env.E2E_URL + '/')
+  await addProjectFolder(other, 'other')
+  await other.waitForSelector('.menubar')
+  await other.close()
+  const outside = await mcp('greet_hello', { cwd: WS + '/other' }, greetToken)
+  assert(outside.result?.isError && outside.result.content[0]?.text.includes('MCP credential is not granted this project'), 'the Greet grant is refused in a second project: ' + JSON.stringify(outside))
+  const tool = await mcp('greet_hello', {}, greetToken)
   assert(!tool.result?.isError && tool.result?.content?.[0]?.text === 'Hello from the tool of the backend', 'its assistant tool through the MCP: ' + JSON.stringify(tool))
 
   // What the sandbox API does: a file opened, a tab view with its state (kept after a reload).
@@ -527,9 +538,9 @@ run(async ({ page, errors }) => {
   assert(true, 'the text of the editor kept with the tab')
 
   // Actions: a read one runs for the AI; a write one is read only by default, then asked, then allowed.
-  let r = await mcp('greet_count', {})
+  let r = await mcp('greet_count', {}, greetToken)
   assert(r.result?.content?.[0]?.text === '3', 'an action that reads: ' + JSON.stringify(r))
-  r = await mcp('greet_write', { conn: 'main' })
+  r = await mcp('greet_write', { conn: 'main' }, greetToken)
   assert(r.result?.isError && r.result.content[0].text.includes('read only'), 'a write is read only by default: ' + JSON.stringify(r))
   await showGreet()
   got = await answer('targets')
@@ -538,7 +549,7 @@ run(async ({ page, errors }) => {
   await page.selectOption('[data-testid=plugin-ai-greet-main]', 'ask')
   await page.waitForTimeout(900)
   await closeSettings()
-  const pendingWrite = mcp('greet_write', { conn: 'main' })
+  const pendingWrite = mcp('greet_write', { conn: 'main' }, greetToken)
   await page.waitForSelector(`${modal}[data-kind=permission]`, { timeout: 15000 })
   const wording = await page.textContent(modal)
   assert(wording.includes('The AI wants to run “Write a note” of Greet on main'), 'the user is asked: ' + wording)
@@ -549,7 +560,7 @@ run(async ({ page, errors }) => {
   await page.selectOption('[data-testid=plugin-ai-greet-main]', 'write')
   await page.waitForTimeout(900)
   await closeSettings()
-  r = await mcp('greet_write', { conn: 'main' })
+  r = await mcp('greet_write', { conn: 'main' }, greetToken)
   assert(r.result?.content?.[0]?.text === '"written main"' && !(await page.$(modal)), 'allowed: ' + JSON.stringify(r))
 
   // The bricks of Docker (#147): the Docker socket opened by the pod (as much as root, said so);

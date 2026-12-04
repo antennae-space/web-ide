@@ -447,12 +447,15 @@ run(async ({ page, ctx }) => {
     // The root Conversations & Agents of the Explorer (#243): the conversation, the files it changed under it.
     if (!(await page.isVisible('.explorer'))) await page.click('.rail-left .rail-btn[title^="Explorer"]')
     const convo = '.explorer .tree-row.explorer-node[data-path^="node:conversations/chat:"]'
-    await page.waitForSelector(convo)
+    const chat = await page.waitForSelector(convo)
+    const chatPath = await chat.getAttribute('data-path')
     await page.click(convo + ' .tree-twist')
-    const fileNode = (p) => `.explorer .tree-row.explorer-node[data-path$="/f:${p}"]`
+    const fileNode = (p) => `.explorer .tree-row.explorer-node[data-path="${chatPath}/f:${p}"]`
     await page.waitForSelector(fileNode(WS + '/demo/src/main.go'))
-    assert(await page.isVisible(fileNode(WS + '/notes.txt')), 'the files a conversation changed are its children, in the project and out of it')
-    await page.dblclick(fileNode(WS + '/notes.txt'))
+    const notesRow = fileNode(WS + '/notes.txt')
+    await page.waitForSelector(notesRow, { state: 'visible', timeout: 15000 })
+    assert(true, 'the conversation shows both changed file rows, src/main.go and notes.txt')
+    await page.dblclick(notesRow)
     await page.waitForSelector('.pane.active .tab.active:has-text("notes.txt")')
     assert(true, 'a double click on a file child opens the file')
 

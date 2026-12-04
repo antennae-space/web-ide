@@ -8,7 +8,7 @@ const path = require('path')
 const http = require('http')
 const crypto = require('crypto')
 const { execFileSync } = require('child_process')
-const { run, openProject, assert, mcp, WS } = require('../common.cjs')
+const { run, openProject, assert, mcp, mcpToken, WS } = require('../common.cjs')
 
 const DATA = process.env.E2E_DATA
 const lockFile = path.join(DATA, 'plugins.lock')
@@ -66,7 +66,11 @@ run(async ({ page }) => {
   await page.frameLocator('iframe.plugin-frame[data-view=greet]').locator('#hello').waitFor()
   const choices = fs.existsSync(WS + '/demo/.ide/plugins.json') ? fs.readFileSync(WS + '/demo/.ide/plugins.json', 'utf8') : ''
   assert(!choices.includes('greet'), 'the project does not name it: ' + choices)
-  const tool = await mcp('greet_hello', {})
+  // #284 requires a Developer grant for the fixture's tool even when it is installed as official.
+  const denied = await mcp('greet_hello', {})
+  assert(denied.result?.isError && denied.result.content[0]?.text.includes('tool is unavailable to this MCP profile'), 'official Greet requires an explicit MCP tool grant: ' + JSON.stringify(denied))
+  const greetToken = mcpToken('developer', { greet: ['greet_hello'] })
+  const tool = await mcp('greet_hello', {}, greetToken)
   assert(tool.result?.content?.[0]?.text === 'Hello from the tool of the backend', 'its assistant tool: ' + JSON.stringify(tool))
 
   // Settings: an official plugin, disabled on the project, then on again.
