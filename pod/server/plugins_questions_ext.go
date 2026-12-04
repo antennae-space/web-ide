@@ -91,13 +91,17 @@ func (s *Server) backendQuestionsChanged(rt *runtime.Runtime, e plugins.External
 		return nil, i18n.Errorf("%s asks no questions (contributes.questions)", e.Manifest.Name)
 	}
 	var a struct {
-		Asked bool `json:"asked"`
+		Asked bool   `json:"asked"`
+		ID    string `json:"id"`
 	}
 	_ = json.Unmarshal(params, &a)
-	asked := ""
+	s.questionsChanged(rt.P.ID, "")
 	if a.Asked {
-		asked = e.Manifest.Name
+		var id string
+		if notificationRef(a.ID) {
+			id = "ext:" + e.Manifest.ID + ":" + rt.P.ID + ":" + a.ID
+		}
+		s.notifyQuestion(rt.P.ID, "plugin:"+e.Manifest.ID, id)
 	}
-	s.questionsChanged(rt.P.ID, asked)
 	return map[string]any{}, nil
 }

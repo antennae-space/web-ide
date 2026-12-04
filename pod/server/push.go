@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"log"
 	"net/url"
 	"os"
 	"strings"
@@ -18,11 +19,18 @@ import (
 // page may be closed, and encrypts the payload for the subscription of each browser (package
 // push): the relay forwards ciphertext only. A device that has a visible window on this pod is
 // not notified; the page shows its own toasts there.
+//
+// The same notes are committed to the durable feed of the pod (pod/push/feed.go) before any
+// push: a window that was away, a device whose kind is off, and a device whose push failed all
+// read the same entry back. Read state is kept per viewer, and decides nothing: a request waiting
+// for the user stays waiting when its notification was read.
 
 // pushTTL is how long a push service keeps a notification for a browser that is offline.
 const pushTTL = 24 * 3600
 
 func (s *Server) registerPush() {
+	s.initFeed()
+	s.registerFeed()
 	type devArg struct {
 		Device string `json:"device"`
 	}
@@ -125,14 +133,28 @@ func (s *Server) deviceVisible(device string) bool {
 	return false
 }
 
-// notify sends a notification to the devices that want its kind and show no window.
+// notify commits the note to the feed, tells the windows that may read it, then sends push to the
+// devices that want its kind and show no window. The commit comes first: a device whose kind is
+// off, a device with a visible window, and a device whose push fails all keep the entry, and one
+// emission keeps one entry.
 func (s *Server) notify(n plugins.Note) {
+	e, added, err := s.commitNote(n)
+	if err != nil {
+		log.Printf("notification feed: %v", err)
+		return
+	}
+	if !added {
+		return
+	}
+	s.deliverFeed(e, "")
 	if s.Push == nil || s.PushSend == nil {
 		return
 	}
 	for dev, d := range s.Push.For(n.Kind) {
 		if !s.deviceVisible(dev) {
-			_ = s.sendPush(d, n)
+			_ = s.sendPush(d, plugins.Note{
+				Path: feedLink(e), Tag: n.Tag, Urgency: n.Urgency, Text: n.Text,
+			})
 		}
 	}
 }
@@ -223,8 +245,9 @@ func (s *Server) notifyTests(projectID, consoleID string, code int) {
 		return
 	}
 	name := s.projectName(projectID)
-	s.notify(plugins.Note{Kind: push.Tests, Path: "/project/" + url.PathEscape(projectID), Tag: "tests-" + cmd.ID, Urgency: "normal",
+	s.notify(plugins.Note{Kind: push.Tests, Path: "/project/" + url.PathEscape(projectID) + "/console/" + url.PathEscape(consoleID), Tag: "tests-" + cmd.ID, Urgency: "normal",
+		Source: "tests", Event: consoleID, Project: projectID, Ref: consoleID,
 		Text: func(lang string) (string, string) {
-			return i18n.T(lang, "Tests failed"), i18n.T(lang, "%s · %s ended with code %d", name, cmd.Name, code)
+			return i18n.T(lang, "Tests failed"), name
 		}})
 }

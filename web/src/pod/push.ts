@@ -7,6 +7,8 @@ import { lang } from '../i18n'
 import type { PodInfo } from '../state/pods'
 import { on, request } from './rpc'
 import { askPort, inTunnel } from './transport'
+import { createSignal } from 'solid-js'
+import { podPath } from '../app/base'
 
 /** The browser device of this window: the bootstrap page of the relay read it for the
  * handshake ('' on the pod origin, where there is no push). */
@@ -208,4 +210,47 @@ export function installPush() {
   void catchUp()
   on('pod.connected', catchUp)
   on('pod.reconnected', catchUp)
+}
+
+
+// The feed is read through the authenticated window, independently of Web Push.
+type FeedEntry = { id: string; link: string; title: string; body: string; created: number; read: boolean }
+type FeedPage = { items: FeedEntry[]; cursor: string; unread: number; reset: boolean }
+
+const [feedEntries, setFeedEntries] = createSignal<FeedEntry[]>([])
+const [feedUnread, setFeedUnread] = createSignal(0)
+const [feedCursor, setFeedCursor] = createSignal('')
+export { feedEntries, feedUnread, feedCursor }
+let feedRequest = 0
+
+export function clearFeed() {
+  feedRequest++
+  setFeedEntries([])
+  setFeedUnread(0)
+  setFeedCursor('')
+}
+
+export async function loadFeed(cursor = '') {
+  const requestId = ++feedRequest
+  const page = await request<FeedPage>('notify.list', { cursor })
+  if (requestId !== feedRequest) return
+  setFeedEntries((entries) => cursor && !page.reset ? [...entries, ...page.items] : page.items)
+  setFeedCursor(page.cursor)
+  setFeedUnread(page.unread)
+}
+
+export async function markFeedRead(id: string) {
+  await request('notify.read', { id })
+}
+
+export async function openFeedEntry(entry: FeedEntry) {
+  const { path } = await request<{ path: string }>('notify.open', { link: entry.link })
+  if (!entry.read) await markFeedRead(entry.id)
+  location.assign(podPath(path))
+}
+
+// A push click loads the owner project before asking the pod for the target.
+export async function followNotification(link: string) {
+  const { path } = await request<{ path: string }>('notify.open', { link })
+  location.replace(podPath(path))
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"path"
 	"regexp"
 	"slices"
@@ -569,11 +570,6 @@ func (s *A) loop(r *assistantRun) {
 		// Messages queued as the run ended start it again (unless stopped, or waiting for
 		// the user).
 		again := r.turn == "" && r.ctx.Err() == nil && len(r.chat.Queue) > 0 && !waitsForUser(r.chat)
-		// A turn of a root conversation that ends by itself is a push notification: the assistant
-		// finished, or asks the user (a question, a plan).
-		if parent == "" && !again && r.ctx.Err() == nil {
-			s.notifyChat(waitsForUser(r.chat), r.root, r.id, r.chat.Title)
-		}
 		if !again {
 			go s.quotaTurn()
 		}
@@ -587,6 +583,18 @@ func (s *A) loop(r *assistantRun) {
 		}
 		r.done = true
 		saveErr := s.publish(r, from)
+		if saveErr == nil && parent == "" && !again && r.ctx.Err() == nil {
+			event := r.turn
+			if event == "" {
+				// The last message and its saved time identify the completed UI turn.
+				at := int64(0)
+				if n := len(r.chat.Messages); n != 0 {
+					at = r.chat.Messages[n-1].At
+				}
+				event = fmt.Sprintf("%d:%d", len(r.chat.Messages), at)
+			}
+			s.notifyChat(waitsForUser(r.chat), r, "turn:"+event)
+		}
 		s.unregisterRun(r, again)
 		if r.turn != "" {
 			r.publishDelegation(saveErr)

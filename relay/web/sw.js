@@ -442,7 +442,7 @@ function bytes(d) {
 
 // Push notifications: the pod encrypts the payload for this browser (RFC 8291), the relay only
 // forwards the ciphertext, and the browser hands the decrypted JSON here: {title, body, url,
-// tag}. The url is a bootstrap link (/#pod=<id>&open=<path of the app>).
+// tag}. The bootstrap link carries an opaque notification ID for the pod to resolve.
 self.addEventListener('push', (e) => {
   let d = {}
   try {
@@ -465,6 +465,7 @@ self.addEventListener('notificationclick', (e) => {
 
 async function openFrom(link) {
   const u = new URL(link, self.location.origin)
+  if (u.origin !== self.location.origin || u.pathname !== '/') return
   const params = new URLSearchParams(u.hash.slice(1))
   const pod = params.get('pod')
   const all = await self.clients.matchAll({ type: 'window', includeUncontrolled: true })

@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"antennae.space/ide/pod/plugins"
 	"antennae.space/ide/pod/sshx"
 )
 
@@ -25,7 +26,9 @@ func TestPluginNotify(t *testing.T) {
 		{[]string{"notify"}, `{"kind":"feedback","query":"%zz","texts":{"en":{"title":"t"}}}`, "invalid"},
 		{[]string{"notify"}, `{"kind":"feedback","query":"?ticket=3","texts":{"en":{"title":"t"}}}`, ""},
 	} {
-		_, err := s.pluginNotify(rt, ext("alpha", c.grants...), json.RawMessage(c.args))
+		plugin := ext("alpha", c.grants...)
+		plugin.Manifest.Contributes.Links = []plugins.Link{{Param: "ticket", Type: "number"}}
+		_, err := s.pluginNotify(rt, plugin, json.RawMessage(c.args))
 		if (c.want == "") != (err == nil) || (err != nil && !strings.Contains(err.Error(), c.want)) {
 			t.Fatalf("%s: %v, want %q", c.args, err, c.want)
 		}

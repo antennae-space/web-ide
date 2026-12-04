@@ -27,6 +27,7 @@ import (
 	"github.com/coder/websocket"
 
 	"antennae.space/ide/lib/i18n"
+	"antennae.space/ide/lib/identity"
 	"antennae.space/ide/lib/tunnel"
 	"antennae.space/ide/pod/config"
 	"antennae.space/ide/pod/desks"
@@ -106,6 +107,10 @@ type Server struct {
 	// notification to the relay (both nil: no push, push.go).
 	Push     *push.Store
 	PushSend func(sub string, body []byte, ttl int, urgency, topic string) error
+	// Notify is the durable feed of the pod's notes, committed before any push (nil: no feed,
+	// pod/push/feed.go and notification_feed.go).
+	Notify       *push.Feed
+	FeedIdentity *identity.PodIdentity
 	// Plugins are the built-in plugins (nil: those of builtin, without the test plugins).
 	Plugins *plugins.Registry
 
@@ -1138,8 +1143,13 @@ func (s *Server) projectEmitter(projectID, formerParent string) runtime.Emit {
 	return func(name string, data any, except string) {
 		// The questions of a session show in the windows of its root, a worktree's too.
 		if name == "questions.changed" {
-			asked, _ := data.(map[string]any)["asked"].(string)
-			s.questionsChanged(projectID, asked)
+			s.questionsChanged(projectID, "")
+			fields, _ := data.(map[string]any)
+			session, _ := fields["session"].(string)
+			index, asked := fields["index"].(int)
+			if asked && session != "" {
+				s.notifyQuestion(projectID, "questions", "acp:"+projectID+":"+session+":"+strconv.Itoa(index))
+			}
 			return
 		}
 		// ACP sessions also appear in the main project's window, even while their

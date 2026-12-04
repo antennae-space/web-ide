@@ -3,6 +3,7 @@ import { createEffect, createRoot, createSignal, For, type JSX, on as track, onC
 import { createMutable } from 'solid-js/store'
 import { Dynamic } from 'solid-js/web'
 import { RpcError, formatRate, on as onPod, podRates, podState } from '../pod/rpc'
+import { followNotification } from '../pod/push'
 import { loadMark, loadPending, loadRetry } from '../pod/loadJournal'
 import {
   activeLeaf, activeTab, closeTab, conflictedDocs, cycleTab, docsVersion, home, mutate, navigate as navHistory, openProject, reopenProject,
@@ -731,6 +732,8 @@ export function ProjectPage(props: { id: string }) {
       warmPluginModules(props.id)
       await opened
       const links = new URLSearchParams(location.search)
+      const notification = links.get('notification')
+      if (notification) void followNotification(notification).catch(errorToast)
       // Opened from a ticket to run its conversation: show the assistant.
       if (links.has('assistant')) {
         mutate((s) => showTool(s, 'assistant'))
@@ -770,11 +773,11 @@ export function ProjectPage(props: { id: string }) {
           throw e
         },
       )
-      // A push notification of a question of an agent: /project/<id>?questions shows the first one.
+      // Older links show the first pending question. New links name the question.
       if (links.has('questions')) {
         history.replaceState(null, '', location.pathname)
         mutate((s) => showTool(s, 'questions'))
-        void asked.then(() => showQuestion())
+        void asked.then(() => showQuestion(links.get('questions') || undefined))
       }
       // Opened from a file link of Claude Code while no window had the project.
       const openArg = links.get('open')

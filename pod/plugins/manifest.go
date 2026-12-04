@@ -260,7 +260,7 @@ type Link struct {
 }
 
 // coreParams are the parameters of a project's address the core reads itself.
-var coreParams = []string{"open", "questions", "assistant", "chat", "desk"}
+var coreParams = []string{"open", "questions", "assistant", "chat", "desk", "notification"}
 
 // ModalView is a view of a plugin shown in a modal of the core (ide.openModal).
 type ModalView struct {

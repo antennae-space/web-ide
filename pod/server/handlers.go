@@ -381,6 +381,9 @@ func (s *Server) registerProject() {
 		}
 		c.desk = desk
 		s.mu.Unlock()
+		if s.Notify != nil {
+			c.push("notify.changed", nil)
+		}
 		if !same {
 			if prev != nil {
 				prev.Detach()

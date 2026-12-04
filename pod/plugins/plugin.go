@@ -252,8 +252,17 @@ type Services struct {
 // Note is a push notification (docs/design/relay.md): its kind (a switch of the devices,
 // pod/push), the path of the app it opens, its tag (a newer one with the same tag replaces
 // it), its urgency (normal, high) and its texts in a language.
+//
+// The pod commits every note to its feed (pod/push/feed.go). Source is the identity of who
+// emitted it, chosen by the pod and not by a text of a producer (tests, questions, assistant,
+// plugin:<id>), and Event the stable id of that emission in its source ("" when the source has
+// none): the feed keeps one entry per project, source and event.
+// Project is the owner project or worktree ("" for a note of the pod), and Ref an
+// opaque id of the item it points at — never a command, an answer, a secret, nor a tool output.
 type Note struct {
 	Kind, Path, Tag, Urgency string
+	Source, Event            string
+	Project, Ref             string
 	Text                     func(lang string) (title, body string)
 }
 
