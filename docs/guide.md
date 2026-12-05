@@ -58,6 +58,16 @@ The pictures of this guide are made with Qwen3.8 27B on llama.cpp.
 
 **Aliases** are short texts you keep at hand. Type `/` in the message box of the assistant or of an agent and pick one (`/scr`, `/ref` and `/q` are there at the start): its text goes in the box, and you can change it before you send. Edit them in the *Aliases* tab of the settings of the assistant; they are the same in every project. When a command has the same name, the command stays in the list and the alias does not show in that box.
 
+### Try a harness profile
+
+Open the Assistant’s Tool menu (⋮) and choose *Harness profiles…*. The same controls are in Assistant settings. *Model profile* applies to the model shown below the selector. *Conversation profile* overrides that choice for the current conversation. Choose *Use model profile* to clear the override, or choose *Legacy* to use the standard Assistant catalog for this conversation.
+
+Choose a profile in *Inspect or edit profile*. Select a tool to view its canonical definition and stable ID. For an editable profile, select *Offer this tool to the model* to include it when the conversation can use it. Enter a *Description override* to change what the model reads. Select *Save profile* to apply edits to conversations that use the profile at their next model request. The preset named *Shell only* includes `bash`, with the usual approval checks. The other editable presets start without shell tools.
+
+Open *Profile JSON* to edit the additional prompt, output limits, and compaction settings. Version 1 requires `version` and `enabledTools`. You can add `overrides` with a `description` for each tool ID, a `prompt`, `maxOutputTokens`, and `toolOutputChars`. A limit of zero uses the existing behavior. `compaction` accepts `autoCompact`, `compactAt` from 75 to 100, and a `server` and `model` pair. `experimental.effortTool` can hide the reasoning effort tool when Assistant settings offer it.
+
+Use *Export JSON* to download the saved profile. Use *Import JSON* to replace the profile selected in the editor with a valid file. *Reset profile* restores the preset or clears *Custom*. Model and conversation selections stay in place when you import or reset. Tool IDs for a plugin can travel with a profile and take effect where the plugin offers those tools.
+
 ### Connect an MCP client
 
 Use a dedicated bearer for each client. Choose the **Developer** profile for a local coding client or the **Supervisor** profile for a remote client that manages tickets. Give each call an absolute `cwd` within a granted local project. The pod resolves symbolic links and selects the deepest registered project or worktree.

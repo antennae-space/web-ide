@@ -290,6 +290,7 @@ func (s *A) registerAssistant() {
 			Model       string             `json:"model"`
 			Mode        string             `json:"mode"`
 			Options     *assistant.Options `json:"options"`
+			Harness     string             `json:"harness"`
 			Ticket      *engine.TicketLink `json:"ticket"`
 			Title       string             `json:"title"`
 			// Project: where the tools work (a worktree of the project of the window).
@@ -304,6 +305,9 @@ func (s *A) registerAssistant() {
 		}
 		if a.ID == "" {
 			return nil, i18n.New("conversation id is missing")
+		}
+		if a.Harness != "" && !llm.ValidHarness(a.Harness) {
+			return nil, i18n.New("Unknown harness profile")
 		}
 		project := c.project
 		if a.Project != "" {
@@ -334,7 +338,7 @@ func (s *A) registerAssistant() {
 		}
 		chat, err := s.openChat(cc, a.ID)
 		if err != nil {
-			chat = &engine.Chat{ID: a.ID, Title: a.Title}
+			chat = &engine.Chat{ID: a.ID, Title: a.Title, Harness: a.Harness}
 		}
 		from := len(chat.Messages)
 		if a.From != nil && *a.From >= 0 && *a.From < len(chat.Messages) {
@@ -692,18 +696,28 @@ func (s *A) registerAssistant() {
 		}()
 		return nil, s.compact(r, true, a.Instructions)
 	}))
-	// assistant.set: the mode, the options or the ticket of a conversation.
+	// assistant.set: the mode, options, harness or ticket of a conversation.
 	s.handle("assistant.set", withChat(func(ctx context.Context, c *Client, cc chatCtx, p json.RawMessage) (any, error) {
 		a, err := bind[struct {
 			ID      string             `json:"id"`
 			Mode    string             `json:"mode"`
 			Options *assistant.Options `json:"options"`
 			Ticket  *engine.TicketLink `json:"ticket"`
+			Harness *string            `json:"harness"`
 		}](p)
 		if err != nil {
 			return nil, err
 		}
-		return nil, s.change(cc, a.ID, func(chat *engine.Chat, _ *assistantRun) (int, error) {
+		if a.Harness != nil && *a.Harness != "" && !llm.ValidHarness(*a.Harness) {
+			return nil, i18n.New("Unknown harness profile")
+		}
+		return nil, s.change(cc, a.ID, func(chat *engine.Chat, r *assistantRun) (int, error) {
+			if a.Harness != nil {
+				if r != nil && r.root != cc.root {
+					return -1, i18n.New("conversation not found")
+				}
+				chat.Harness = *a.Harness
+			}
 			if a.Mode != "" {
 				chat.Mode = a.Mode
 			}
@@ -716,6 +730,7 @@ func (s *A) registerAssistant() {
 			return -1, nil
 		})
 	}))
+	s.handle("assistant.harness.inspect", withChat(s.inspectHarness))
 	// assistant.prompt: the system prompt of a mode as the assistant would send it now (settings).
 	s.handle("assistant.prompt", withChat(func(ctx context.Context, c *Client, cc chatCtx, p json.RawMessage) (any, error) {
 		a, err := bind[struct{ Mode string }](p)

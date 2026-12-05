@@ -43,6 +43,8 @@ type Chat struct {
 	Ticket         *TicketLink `json:"ticket,omitempty"`
 	// Options of the user for this conversation, sent with each message.
 	Options *assistant.Options `json:"options,omitempty"`
+	// Harness overrides the model's profile when set.
+	Harness string `json:"harness,omitempty"`
 	// RequestedEffort is the explicit MCP launch policy for this conversation.
 	RequestedEffort string `json:"requestedEffort,omitempty"`
 	// Approval waiting for the user (a file change, a command).
@@ -125,6 +127,9 @@ type Running struct {
 	StartedAt     int64  `json:"startedAt,omitempty"`
 	Effort        string `json:"effort,omitempty"`
 	RequestEffort string `json:"requestEffort,omitempty"`
+	// ProfileTools binds each offered name to its registry ID across a resumed request.
+	// An empty map denies all calls. A nil map keeps Legacy dispatch.
+	ProfileTools map[string]string `json:"profileTools,omitzero"`
 	// The command of the tool call running, in the keeper: a process (bash) or a console
 	// (run_command), and its deadline (Unix ms).
 	Proc    string `json:"proc,omitempty"`

@@ -484,3 +484,18 @@ button.ai-bar-item:hover { color: var(--accent); }
 .st-curve-compaction { stroke: var(--fg-muted); stroke-width: 1; stroke-dasharray: 4 3; vector-effect: non-scaling-stroke; }
 .st-curve-dot { fill: var(--accent); stroke: var(--bg-2); stroke-width: 2; vector-effect: non-scaling-stroke; }
 .st-curve figcaption { font-size: 12px; color: var(--fg-muted); margin-top: 4px; }
+
+/* The harness playground uses the same form in the Tool menu and Assistant settings. */
+.ai-harness-modal { width: min(720px, 100%); }
+.ai-harness { min-width: 0; }
+.ai-harness-selectors { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.ai-harness .field { min-width: 0; }
+.ai-harness textarea { width: 100%; resize: vertical; }
+.ai-harness-model-name { overflow-wrap: anywhere; }
+.ai-harness-check { display: flex; align-items: center; gap: 8px; min-height: 32px; }
+.ai-harness-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.ai-harness pre { max-height: 240px; overflow: auto; overflow-wrap: anywhere; white-space: pre-wrap; }
+@media (max-width: 480px) {
+  .ai-harness-selectors { grid-template-columns: 1fr; }
+  .ai-harness-actions .btn { flex: 1 1 42%; min-height: 36px; }
+}

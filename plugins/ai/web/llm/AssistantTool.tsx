@@ -8,7 +8,8 @@ import { restoreActive } from './assistant'
 import { Thread } from './Thread'
 import { addFiles, Composer, focusComposer, fullComposer, suggest } from './Composer'
 import { Sidebar } from './Sidebar'
-import { AssistantCorner, settingsOpen, setSettingsOpen } from './corner'
+import { AssistantCorner, harnessOpen, setHarnessOpen, settingsOpen, setSettingsOpen } from './corner'
+import { HarnessPlayground } from './HarnessPlayground'
 import { DoodleHost } from './doodle/DoodleModal'
 import { Board } from './board/Board'
 import { boardShown, fresh, pages, setBoardWide, setView, view } from './board/pages'
@@ -17,7 +18,7 @@ import { Stats } from './Stats'
 import { TopBar } from './TopBar'
 import { stickToEnd } from './stick'
 import './assistant.css'
-import { detached, errorToast, Icon, showsQuestions, t } from '../plugin'
+import { detached, errorToast, Icon, Modal, showsQuestions, t } from '../plugin'
 
 /** Width from which the side bar sits next to the conversation instead of over it. */
 const WIDE = 720
@@ -174,6 +175,11 @@ export function AssistantTool() {
       </div>
       <Show when={settingsOpen()}>
         <SettingsModal onClose={() => setSettingsOpen(false)} />
+      </Show>
+      <Show when={harnessOpen()}>
+        <Modal title={t('Harness profiles')} onClose={() => setHarnessOpen(false)} class="modal-wide ai-harness-modal">
+          <HarnessPlayground />
+        </Modal>
       </Show>
       <DoodleHost onSettings={() => setSettingsOpen(true)} />
     </div>

@@ -384,6 +384,9 @@ The Assistant's index of native definitions and plugin contributions. Each tool 
 **Legacy catalog**
 The ordered list of tool definitions the Assistant normally sends to a model for a turn. It follows the conversation mode, model options, project capabilities and any MCP grant.
 
+**Harness profile**
+A saved set of choices for the Assistant's model-facing tools, prompt and output settings. A conversation can use its model's profile or select its own.
+
 **Agent**
 A coding agent program (Claude Code, Codex, opencode, pi) the IDE runs through ACP, in the Agents tool.
 _Avoid_: CLI agent, external agent; for the assistant

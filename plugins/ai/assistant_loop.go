@@ -645,6 +645,7 @@ func (s *A) runTurn(r *assistantRun) {
 		}
 		var req llm.ChatRequest
 		var server, model, mode, effort, requestEffort, stream string
+		var profileTools map[string]string
 		started := time.Now()
 		resumed := r.resumeStream != nil
 		if rs := r.resumeStream; rs != nil {
@@ -653,6 +654,7 @@ func (s *A) runTurn(r *assistantRun) {
 			r.mu.Lock()
 			server, model = target(r.chat)
 			mode, effort, requestEffort, stream = r.chat.Mode, rs.Effort, rs.RequestEffort, rs.Stream
+			profileTools = rs.ProfileTools
 			if rs.StartedAt > 0 {
 				started = time.UnixMilli(rs.StartedAt)
 			}
@@ -667,7 +669,8 @@ func (s *A) runTurn(r *assistantRun) {
 			r.mu.Unlock()
 			info := s.modelInfo(r.ctx, server, model)
 			r.mu.Lock()
-			o := opt(r.chat)
+			_, profile := s.harness(r.chat, server, model)
+			o := harnessOptions(opt(r.chat), profile)
 			if want := r.chat.RequestedEffort; want != "" {
 				if err := validateLaunchEffort(want, model, o, info); err != nil {
 					r.chat.Messages = append(r.chat.Messages, &engine.Message{Role: "assistant", Error: i18n.Translate(r.lang, err)})
@@ -689,7 +692,7 @@ func (s *A) runTurn(r *assistantRun) {
 			r.mu.Lock()
 			tools := !r.chat.MCPTextOnly && boolOr(o.Tools, true) && (!info.found || info.caps.Tools)
 			mode = r.chat.Mode
-			system := s.systemPrompt(r, ref, r.chat, tools)
+			system := addHarnessPrompt(s.systemPrompt(r, ref, r.chat, tools), profile)
 			req = llm.ChatRequest{Server: server, Model: model}
 			var effortTool bool
 			if info.caps.Thinking {
@@ -716,11 +719,20 @@ func (s *A) runTurn(r *assistantRun) {
 					effortTool = o.EffortTool && dynamicEffort(o)
 				}
 			}
-			if tools {
+			if profile != nil {
+				profileTools = map[string]string{}
+				if tools {
+					req.Tools, profileTools = s.profileCatalog(ref.rt, r.chat, effortTool, profile)
+				}
+				req.MaxTokens = profile.MaxOutputTokens
+			} else if tools {
 				req.Tools = s.legacyToolCatalog(ref.rt, r.chat, effortTool)
 			}
 			// After the effort: its note may be the last thing sent.
 			req.Messages = apiMessages(system, r.chat.Messages, !info.found || info.caps.Vision)
+			if profile != nil {
+				limitToolOutput(req.Messages, profile.ToolOutputChars)
+			}
 			stream = assistant.NewID()
 			r.chat.Running = &engine.Running{Stream: ""}
 			r.state = "running"
@@ -744,7 +756,7 @@ func (s *A) runTurn(r *assistantRun) {
 		}
 		r.mu.Lock()
 		// Saved: a pod that restarts takes the completion back from the relay.
-		r.chat.Running = &engine.Running{Stream: stream, StartedAt: started.UnixMilli(), Effort: effort, RequestEffort: requestEffort}
+		r.chat.Running = &engine.Running{Stream: stream, StartedAt: started.UnixMilli(), Effort: effort, RequestEffort: requestEffort, ProfileTools: profileTools}
 		s.publish(r, -1)
 		r.mu.Unlock()
 		res, ans, err := s.complete(r, req, stream, resumed, started)
@@ -752,7 +764,7 @@ func (s *A) runTurn(r *assistantRun) {
 
 		looped := err != nil && r.ctx.Err() == nil && ans.isLooped()
 		r.mu.Lock()
-		r.chat.Running = &engine.Running{}
+		r.chat.Running = &engine.Running{ProfileTools: profileTools}
 		if err != nil && !looped {
 			canceled := r.ctx.Err() != nil
 			r.mu.Unlock()
@@ -915,6 +927,14 @@ func (s *A) runCalls(r *assistantRun, ref *runtimeRef, calls []engine.ToolCall, 
 		if !mcpAssistantToolAllowed(r.chat, name) {
 			r.chat.Messages = append(r.chat.Messages, &engine.Message{Role: "tool", ToolCallID: call.ID, Name: name,
 				Content: assistant.String("Tool unavailable in this MCP conversation."), Status: "denied", Summary: assistant.T("not allowed", nil).Raw()})
+			s.publish(r, len(r.chat.Messages)-1)
+			r.mu.Unlock()
+			continue
+		}
+		if run := r.chat.Running; run != nil && run.ProfileTools != nil && !s.profileCallAllowed(ref.rt, r.chat, run.ProfileTools, name) {
+			res := harnessToolDenied()
+			r.chat.Messages = append(r.chat.Messages, &engine.Message{Role: "tool", ToolCallID: call.ID, Name: name,
+				Content: assistant.String(res.Content), Status: res.Status, Summary: res.Summary})
 			s.publish(r, len(r.chat.Messages)-1)
 			r.mu.Unlock()
 			continue
@@ -1131,7 +1151,8 @@ func (s *A) compact(r *assistantRun, manual bool, instructions string) error {
 		start++
 	}
 	server, model := target(r.chat)
-	o := opt(r.chat)
+	_, profile := s.harness(r.chat, server, model)
+	o := harnessOptions(opt(r.chat), profile)
 	r.mu.Unlock()
 	ctxSize := s.modelInfo(r.ctx, server, model).context
 	if ctxSize == 0 {
