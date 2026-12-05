@@ -384,6 +384,9 @@ The Assistant's index of native definitions and plugin contributions. Each tool 
 **Legacy catalog**
 The ordered list of tool definitions the Assistant normally sends to a model for a turn. It follows the conversation mode, model options, project capabilities and any MCP grant.
 
+**CodeMode**
+An experimental way for the Assistant to run a model-written JavaScript program that can call authorized tools within an isolated run.
+
 **Agent**
 A coding agent program (Claude Code, Codex, opencode, pi) the IDE runs through ACP, in the Agents tool.
 _Avoid_: CLI agent, external agent; for the assistant

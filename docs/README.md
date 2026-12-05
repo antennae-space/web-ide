@@ -31,6 +31,7 @@ How the IDE is built and why, kept up to date with the code.
 
 - [Specification](design/spec.md): what the IDE does, feature by feature.
 - [Architecture](design/architecture.md): the system map, the code layout, the protocol, the pitfalls.
+- [CodeMode runtime spike](design/codemode-runtime.md): the runtime decision and the limits verified with mock tools.
 - [Kanban](design/kanban.md): tickets, lineages, the git workflow, the MCP tools.
 - [Relay](design/relay.md): identity, multi-pod, transport, the hosted service.
 - [Load](design/load.md): what a relay costs per session.
