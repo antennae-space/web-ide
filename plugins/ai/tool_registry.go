@@ -34,7 +34,7 @@ var toolName = regexp.MustCompile(`^[a-z][a-z_0-9]*$`)
 
 var assistantTools = func() toolRegistry {
 	var entries []toolEntry
-	for _, d := range engine.NativeToolDefs() {
+	for _, d := range append(engine.NativeToolDefs(), todoDefinitions...) {
 		entries = append(entries, toolEntry{id: toolID{name: d.Name}, def: d})
 	}
 	registry, err := newToolRegistry(entries)

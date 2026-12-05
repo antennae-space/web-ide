@@ -233,6 +233,28 @@ func (s *A) registerAssistant() {
 		state, ahead := s.stateOf(a.ID)
 		return map[string]any{"chat": chat, "state": state, "ahead": ahead}, nil
 	}))
+	s.handle("assistant.todo.read", withChat(func(ctx context.Context, c *Client, cc chatCtx, p json.RawMessage) (any, error) {
+		a, err := bind[idArg](p)
+		if err != nil {
+			return nil, err
+		}
+		return s.LLM.ConversationTodo(ctx, cc.loc, a.ID)
+	}))
+	// The user enables Todo for an existing conversation from its own view.
+	s.handle("assistant.todo.enable", withChat(func(ctx context.Context, c *Client, cc chatCtx, p json.RawMessage) (any, error) {
+		a, err := bind[idArg](p)
+		if err != nil {
+			return nil, err
+		}
+		chat, err := s.readChat(cc, a.ID)
+		if err != nil {
+			return nil, err
+		}
+		if !canEnableTodo(chat) {
+			return nil, i18n.New("Todo can be enabled in Build mode or in a sub-agent")
+		}
+		return s.changeTodo(ctx, cc, chat.ID, "enable", llm.TodoChange{}, "")
+	}))
 	// assistant.stats: statistics of a conversation (with its sub-agents) or of the project.
 	s.handle("assistant.stats", withChat(s.assistantStats))
 	// assistant.shells: the consoles this conversation started that still run.

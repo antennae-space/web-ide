@@ -2,9 +2,11 @@ package ai
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"antennae.space/ide/plugins/ai/engine"
+	"antennae.space/ide/plugins/ai/llm"
 	"antennae.space/ide/pod/assistant"
 )
 
@@ -22,4 +24,44 @@ func TestWithContext(t *testing.T) {
 	if m.ActiveFile = ""; string(withContext(m)) != string(m.Content) {
 		t.Fatal("no note: the content as stored")
 	}
+}
+
+// A disabled Todo leaves the model payload intact. An active Todo updates the tail
+// without changing the model's system prompt or the earlier cached message prefix.
+func TestTodoRequestPrefix(t *testing.T) {
+	history := []*engine.Message{
+		{Role: "user", Content: assistant.String("Prior mission")},
+		{Role: "assistant", Content: assistant.String("Prior answer")},
+		{Role: "user", Content: assistant.String("New instruction"), EffortNote: &engine.EffortNote{System: true, Text: "Effort note"}},
+	}
+	base := apiMessages("system", history, false)
+	req := llm.ChatRequest{Messages: apiMessages("system", history, false)}
+	payload, _ := json.Marshal(req)
+	if requestTodo(&req, llm.Todo{}, true) != 0 {
+		t.Fatal("disabled Todo contributed tokens")
+	}
+	inactive, _ := json.Marshal(req)
+	if string(inactive) != string(payload) {
+		t.Fatalf("inactive request changed: %s", inactive)
+	}
+	state := llm.Todo{Revision: 7, Active: 3, Tasks: []llm.TodoTask{{ID: 3, Title: "Current task", Status: "pending"}}}
+	tokens := requestTodo(&req, state, true)
+	if tokens == 0 || len(req.Tools) != 6 || len(req.Messages) != len(base) {
+		t.Fatalf("active Todo: %d tokens, %d tools, %d messages", tokens, len(req.Tools), len(req.Messages))
+	}
+	for i, msg := range base {
+		if req.Messages[i].Role != msg.Role || i != 3 && string(req.Messages[i].Content) != string(msg.Content) {
+			t.Fatalf("unrelated message changed at %d: %+v", i, req.Messages[i])
+		}
+	}
+	if !strings.HasPrefix(assistant.ContentText(req.Messages[3].Content), "New instruction\n\nCurrent conversation Todo") ||
+		!strings.Contains(assistant.ContentText(req.Messages[3].Content), "Current task") {
+		t.Fatalf("the tail did not contain the live task state: %s", req.Messages[3].Content)
+	}
+	withoutTools := llm.ChatRequest{Messages: apiMessages("system", history, false)}
+	snapshotTokens := requestTodo(&withoutTools, state, false)
+	if snapshotTokens == 0 || snapshotTokens >= tokens || len(withoutTools.Tools) != 0 {
+		t.Fatalf("tools off: %d snapshot tokens, %d total tokens, %d tools", snapshotTokens, tokens, len(withoutTools.Tools))
+	}
+	t.Logf("estimated incremental context: %d tokens (%d task state, %d tool definitions); 3 of 5 message payloads form an unchanged prefix", tokens, snapshotTokens, tokens-snapshotTokens)
 }

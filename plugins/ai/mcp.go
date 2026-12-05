@@ -22,6 +22,7 @@ import (
 // need the tickets of the Kanban, whose scope and ticket binding they share.
 
 func (s *A) registerMCP() {
+	s.host.MCPTool(s.todoMCPTool())
 	for _, t := range append(append(s.mcpTools(), s.agentMCPTools()...), s.assistantMCPTools()...) {
 		s.host.MCPTool(t)
 	}

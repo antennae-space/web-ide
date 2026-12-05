@@ -15,6 +15,7 @@ import { boardShown, fresh, pages, setBoardWide, setView, view } from './board/p
 import { ViewSwitch } from './ViewSwitch'
 import { Stats } from './Stats'
 import { TopBar } from './TopBar'
+import { Todo } from './Todo'
 import { stickToEnd } from './stick'
 import './assistant.css'
 import { detached, errorToast, Icon, showsQuestions, t } from '../plugin'
@@ -136,6 +137,9 @@ export function AssistantTool() {
           >
             <Thread onSuggest={suggest} onSettings={() => setSettingsOpen(true)} />
           </div>
+          <Show when={chat.messages.length ? chat.id : undefined} keyed>
+            {(id) => <Todo id={id} />}
+          </Show>
           <Composer
             head={<TopBar narrow={narrow} />}
             onSettings={() => setSettingsOpen(true)}

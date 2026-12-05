@@ -125,6 +125,8 @@ type Running struct {
 	StartedAt     int64  `json:"startedAt,omitempty"`
 	Effort        string `json:"effort,omitempty"`
 	RequestEffort string `json:"requestEffort,omitempty"`
+	TodoTokens    int    `json:"todoTokens,omitempty"`
+	TodoTools     bool   `json:"todoTools,omitempty"`
 	// The command of the tool call running, in the keeper: a process (bash) or a console
 	// (run_command), and its deadline (Unix ms).
 	Proc    string `json:"proc,omitempty"`
@@ -157,6 +159,10 @@ type QueuedMessage struct {
 	Author string `json:"author,omitempty"`
 }
 
+// TodoListContext replaces the saved list result in model history. Each request carries
+// its own authoritative snapshot.
+const TodoListContext = "Read the current list in the conversation Todo."
+
 // Message of the conversation: the API fields, then the fields of the page.
 type Message struct {
 	Role       string          `json:"role"`
@@ -169,6 +175,8 @@ type Message struct {
 	Display     string          `json:"display,omitempty"`
 	Attachments json.RawMessage `json:"attachments,omitempty"`
 	Usage       json.RawMessage `json:"usage,omitempty"`
+	TodoTokens  int             `json:"todoTokens,omitempty"`
+	TodoBatch   string          `json:"todoBatch,omitempty"`
 	Error       string          `json:"error,omitempty"`
 	// Status of a tool result: ok, error, denied.
 	Status string `json:"status,omitempty"`

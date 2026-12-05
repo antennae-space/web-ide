@@ -26,11 +26,6 @@
 .agent-user-atts { justify-content: flex-end; margin-bottom: 4px; }
 .agent-image-modal img { display: block; max-width: min(80vw, 1200px); max-height: 75vh; margin: 0 auto; }
 
-.agent-plan { border: 1px solid var(--line); border-radius: 10px; padding: 6px 12px 8px; background: var(--ai-softer); font-size: 13px; }
-.agent-plan-head { display: flex; align-items: center; gap: 6px; color: var(--fg-muted); font-size: 12.5px; margin-bottom: 4px; }
-.agent-plan-item { display: flex; gap: 8px; padding: 1px 0; }
-.agent-plan-item.completed { color: var(--fg-muted); text-decoration: line-through; }
-.agent-plan-mark { width: 12px; flex: none; color: var(--accent); }
 .agent-notice { text-align: center; padding: 2px 0; }
 
 /* The sessions panel (#270): a drawer over the body of the tool; the tabs stay reachable. */

@@ -326,7 +326,10 @@ func contextOf(c *engine.Chat) *Context {
 	// The reasoning of an ended turn is not sent back: the answer keeps its text and its calls.
 	ctx.Tokens = u.Prompt + u.Completion - reasoningTokens(last, u.Completion)
 	parts := map[[2]string]int{}
-	total := 0
+	total := last.TodoTokens
+	if last.TodoTokens > 0 {
+		parts[[2]string{"todo", ""}] = last.TodoTokens
+	}
 	for _, m := range c.Messages {
 		if m.Compacted {
 			continue
@@ -343,6 +346,9 @@ func contextOf(c *engine.Chat) *Context {
 			}
 		case "tool":
 			key[1] = m.Name
+			if m.Name == "todo_list" && m.TodoBatch != "" && m.Status == "ok" {
+				n = len(engine.TodoListContext)
+			}
 		}
 		t := int(float64(n) / CharsPerToken)
 		parts[key] += t

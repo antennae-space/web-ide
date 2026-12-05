@@ -208,6 +208,8 @@ func apiMessages(system string, msgs []*engine.Message, vision bool) []llm.Messa
 		switch {
 		case m.Kind == "summary":
 			msg.Content = assistant.String(summaryPrefix + assistant.ContentText(m.Content))
+		case m.Role == "tool" && m.Name == "todo_list" && m.TodoBatch != "" && m.Status == "ok":
+			msg.Content = assistant.String(engine.TodoListContext)
 		case len(m.Content) > 0:
 			msg.Content = withContext(m)
 		case m.Role != "assistant":
@@ -644,6 +646,8 @@ func (s *A) runTurn(r *assistantRun) {
 			return
 		}
 		var req llm.ChatRequest
+		var tools, todoTools bool
+		var todoTokens int
 		var server, model, mode, effort, requestEffort, stream string
 		started := time.Now()
 		resumed := r.resumeStream != nil
@@ -653,6 +657,7 @@ func (s *A) runTurn(r *assistantRun) {
 			r.mu.Lock()
 			server, model = target(r.chat)
 			mode, effort, requestEffort, stream = r.chat.Mode, rs.Effort, rs.RequestEffort, rs.Stream
+			todoTokens, todoTools = rs.TodoTokens, rs.TodoTools
 			if rs.StartedAt > 0 {
 				started = time.UnixMilli(rs.StartedAt)
 			}
@@ -687,7 +692,7 @@ func (s *A) runTurn(r *assistantRun) {
 				return
 			}
 			r.mu.Lock()
-			tools := !r.chat.MCPTextOnly && boolOr(o.Tools, true) && (!info.found || info.caps.Tools)
+			tools = !r.chat.MCPTextOnly && boolOr(o.Tools, true) && (!info.found || info.caps.Tools)
 			mode = r.chat.Mode
 			system := s.systemPrompt(r, ref, r.chat, tools)
 			req = llm.ChatRequest{Server: server, Model: model}
@@ -743,8 +748,22 @@ func (s *A) runTurn(r *assistantRun) {
 			started = time.Now()
 		}
 		r.mu.Lock()
+		if !resumed && todoSupported(r.chat) {
+			state, err := s.LLM.ConversationTodo(r.ctx, r.loc, r.id)
+			if err != nil {
+				release()
+				if r.ctx.Err() == nil {
+					r.chat.Messages = append(r.chat.Messages, &engine.Message{Role: "assistant", Error: i18n.Translate(r.lang, err)})
+					s.publish(r, len(r.chat.Messages)-1)
+				}
+				r.mu.Unlock()
+				return
+			}
+			todoTokens = requestTodo(&req, state, tools)
+			todoTools = tools && state.Revision > 0
+		}
 		// Saved: a pod that restarts takes the completion back from the relay.
-		r.chat.Running = &engine.Running{Stream: stream, StartedAt: started.UnixMilli(), Effort: effort, RequestEffort: requestEffort}
+		r.chat.Running = &engine.Running{Stream: stream, StartedAt: started.UnixMilli(), Effort: effort, RequestEffort: requestEffort, TodoTokens: todoTokens, TodoTools: todoTools}
 		s.publish(r, -1)
 		r.mu.Unlock()
 		res, ans, err := s.complete(r, req, stream, resumed, started)
@@ -781,7 +800,7 @@ func (s *A) runTurn(r *assistantRun) {
 			requestEffort = ""
 			res = &llm.ChatResult{Message: llm.Message{Content: assistant.String(ans.content), Reasoning: ans.reasoning}, Finish: "loop"}
 		}
-		msg := &engine.Message{Role: "assistant", Content: assistant.String(assistant.ContentText(res.Message.Content)), Reasoning: res.Message.Reasoning, Model: model, Mode: mode, Effort: effort, RequestEffort: requestEffort}
+		msg := &engine.Message{Role: "assistant", Content: assistant.String(assistant.ContentText(res.Message.Content)), Reasoning: res.Message.Reasoning, Model: model, Mode: mode, Effort: effort, RequestEffort: requestEffort, TodoTokens: todoTokens}
 		for _, c := range res.Message.ToolCalls {
 			var tc engine.ToolCall
 			tc.ID, tc.Type = c.ID, c.Type
@@ -790,6 +809,9 @@ func (s *A) runTurn(r *assistantRun) {
 			}
 			tc.Function.Name, tc.Function.Arguments = c.Function.Name, c.Function.Arguments
 			msg.ToolCalls = append(msg.ToolCalls, tc)
+			if todoTools && todoTool(tc.Function.Name) && msg.TodoBatch == "" {
+				msg.TodoBatch = assistant.NewID()
+			}
 		}
 		if res.Usage != nil {
 			msg.Usage, _ = json.Marshal(res.Usage)
@@ -995,6 +1017,9 @@ func (s *A) runCalls(r *assistantRun, ref *runtimeRef, calls []engine.ToolCall, 
 		}
 		start := time.Now()
 		m := &engine.Message{Role: "tool", ToolCallID: call.ID, Name: name, Content: assistant.String(""), Summary: running.Raw(), StartedAt: start.UnixMilli()}
+		if todoTool(name) {
+			m.TodoBatch = todoBatch(r.chat)
+		}
 		r.chat.Messages = append(r.chat.Messages, m)
 		idx := len(r.chat.Messages) - 1
 		s.publish(r, idx)
@@ -1061,6 +1086,9 @@ Write a structured summary in Markdown, in the language of the conversation, wit
 Be precise (paths, names, values) and concise. Do not answer the conversation: summarize it.`
 
 func transcriptOf(m *engine.Message, budget int) string {
+	if m.Role == "tool" && m.TodoBatch != "" {
+		return ""
+	}
 	text := assistant.ContentText(m.Content)
 	switch m.Role {
 	case "user":
@@ -1082,6 +1110,9 @@ func transcriptOf(m *engine.Message, budget int) string {
 	case "assistant":
 		var calls []string
 		for _, c := range m.ToolCalls {
+			if m.TodoBatch != "" && todoTool(c.Function.Name) {
+				continue
+			}
 			calls = append(calls, "→ "+c.Function.Name+"("+assistant.Cut(c.Function.Arguments, 400)+")")
 		}
 		out := "## Assistant\n" + assistant.Cut(text, budget)
@@ -1149,9 +1180,11 @@ func (s *A) compact(r *assistantRun, manual bool, instructions string) error {
 	per := 6000
 	transcript := ""
 	for {
-		parts := make([]string, len(head))
-		for i, m := range head {
-			parts[i] = transcriptOf(m, per)
+		parts := make([]string, 0, len(head))
+		for _, m := range head {
+			if part := transcriptOf(m, per); part != "" {
+				parts = append(parts, part)
+			}
 		}
 		transcript = strings.Join(parts, "\n\n")
 		if len(transcript) <= maxChars || per <= 300 {

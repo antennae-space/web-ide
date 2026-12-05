@@ -55,10 +55,14 @@ func (s *A) assistantTool(r *assistantRun, ref *runtimeRef, call engine.ToolCall
 	dev := r.chat.MCPDevelopment
 	execution := r.chat.SupervisorExecution()
 	analysis := r.chat.Delegation != nil && !dev && !execution
+	var batch string
+	if todoTool(call.Function.Name) && todoSupported(r.chat) {
+		batch = todoBatch(r.chat)
+	}
 	r.mu.Unlock()
 
 	var plugin func(string) (plugins.AssistantToolDescriptor, bool)
-	if !dev && !execution && !analysis {
+	if batch == "" && !dev && !execution && !analysis {
 		plugin = s.pod.AssistantTool
 	}
 	entry, err := assistantTools.resolve(call.Function.Name, plugin)
@@ -89,6 +93,15 @@ func (s *A) dispatchTool(r *assistantRun, ref *runtimeRef, entry toolEntry, call
 	r.mu.Unlock()
 	if !allowed || entry.id.owner != "" && (dev || execution || analysis) {
 		return assistant.ToolResult{Content: "Tool unavailable in this MCP conversation.", Status: "denied", Summary: assistant.T("not allowed", nil).Raw()}
+	}
+	if entry.id.owner == "" && todoTool(name) {
+		r.mu.Lock()
+		batch := todoBatch(r.chat)
+		r.mu.Unlock()
+		if batch == "" {
+			return fail(r, i18n.New("Todo was not offered for this request"))
+		}
+		return s.assistantTodoTool(r, call, batch)
 	}
 	root := ref.rt.Root
 	approvedSecret := false
