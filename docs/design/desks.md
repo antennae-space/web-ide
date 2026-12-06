@@ -86,6 +86,8 @@ A section of the home page, and the same list as a popup in a project:
 
 ## Confinement
 
+#255 exercises a [test-only Linux proof](architecture.md#linux-confinement-proof) with a disposable snapshot and a fixed Go test task. The desk confinement below is a design for future execution paths.
+
 The binding of an agent to its desk holds for the tools of the IDE only: Claude Code's own Bash, Read and Edit, and those of opencode and pi, reach the whole disk as the user. The keeper confines the agent process when it starts it, and the confinement holds for every descendant.
 
 - **One rule per desk**: the paths it writes (its worktree, a `tmp` and caches of the desk), the paths it reads (toolchains such as `~/sdk/go`, the rest of the repository), nothing else of `~` (`~/.ssh`, `~/.config`…); the TCP ports it may listen on; no signal or ptrace towards processes outside the desk.
