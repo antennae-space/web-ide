@@ -5,6 +5,7 @@ import { applyConfig, config, fitsModel, hiddenModels, loadModels, prefs, savePr
 import { languages, probeGpu, speech, whisperModels } from './transcribe'
 import { formatSize } from './parts'
 import { aliases, aliasName, aliasText, saveAliases } from './aliases'
+import { HarnessPlayground } from './HarnessPlayground'
 import { defaultTemplate, loadPromptContext, promptContext, storedTemplates, systemPrompt, templateOf } from './prompt'
 import { errorToast, fmtSize, Icon, Modal, openTextTab, relPath, request, t, toast } from '../plugin'
 
@@ -557,7 +558,7 @@ export function SettingsModal(props: { onClose: () => void }) {
     }
   }
   const setModel = (i: number, patch: Partial<ModelConf>) => setForm({ ...form(), models: form().models.map((m, j) => (j === i ? { ...m, ...patch } : m)) })
-  type Tab = 'servers' | 'prompt' | 'plan' | 'subagents' | 'images' | 'web' | 'compaction' | 'speech' | 'aliases'
+  type Tab = 'servers' | 'prompt' | 'plan' | 'subagents' | 'images' | 'web' | 'compaction' | 'speech' | 'aliases' | 'harness'
   const [tab, setTab] = createSignal<Tab>('servers')
   const tabs: [Tab, string][] = [
     ['servers', 'Servers'],
@@ -569,6 +570,7 @@ export function SettingsModal(props: { onClose: () => void }) {
     ['compaction', 'Compaction'],
     ['speech', 'Transcription'],
     ['aliases', 'Aliases'],
+    ['harness', 'Harness profiles'],
   ]
   return (
     <Modal title={t('Assistant settings')} onClose={props.onClose} class="ai-servers modal-wide">
@@ -604,6 +606,9 @@ export function SettingsModal(props: { onClose: () => void }) {
       </Show>
       <Show when={tab() === 'aliases'}>
         <AliasSettings />
+      </Show>
+      <Show when={tab() === 'harness'}>
+        <HarnessPlayground />
       </Show>
       <div class="form" style={{ display: tab() === 'servers' ? undefined : 'none' }}>
         <For each={config.servers} fallback={<p class="muted">{t('No server. Add llama.cpp (llama-server) or Ollama below.')}</p>}>

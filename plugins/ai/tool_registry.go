@@ -17,6 +17,13 @@ type toolID struct {
 	name  string
 }
 
+func (id toolID) stable() string {
+	if id.owner == "" {
+		return "native:" + id.name
+	}
+	return "plugin:" + id.owner + ":" + id.name
+}
+
 type toolEntry struct {
 	id      toolID
 	def     assistant.Def
@@ -175,11 +182,19 @@ func (entry toolEntry) prepareToolCall(call engine.ToolCall) (engine.ToolCall, a
 // legacyToolCatalog preserves the order of the native definitions, enabled
 // contributions, and the optional effort tool.
 func (s *A) legacyToolCatalog(rt *runtime.Runtime, c *engine.Chat, effort bool) []json.RawMessage {
-	adopted := c.Agent != nil && c.Agent.Adopted
 	var out []json.RawMessage
+	for _, entry := range s.availableTools(rt, c, effort) {
+		out = append(out, entry.def.JSON)
+	}
+	return out
+}
+
+func (s *A) availableTools(rt *runtime.Runtime, c *engine.Chat, effort bool) []toolEntry {
+	adopted := c.Agent != nil && c.Agent.Adopted
+	var out []toolEntry
 	offer := func(entry toolEntry) {
 		if mcpAssistantToolAllowed(c, entry.def.Name) {
-			out = append(out, entry.def.JSON)
+			out = append(out, entry)
 		}
 	}
 	native := engine.ToolsFor(c.Mode, c.Ticket, c.Parent != "" && !adopted, engine.CanSpawn(c), adopted)

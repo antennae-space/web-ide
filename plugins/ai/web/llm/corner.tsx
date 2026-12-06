@@ -9,6 +9,11 @@ import { Icon, t } from '../plugin'
 
 /** Whether the settings modal of the assistant is open (it is drawn by AssistantTool). */
 export const [settingsOpen, setSettingsOpen] = createSignal(false)
+export const [harnessOpen, setHarnessOpen] = createSignal(false)
+
+export function assistantMenu() {
+  return [{ label: t('Harness profiles…'), action: () => setHarnessOpen(true) }]
+}
 
 /** A new conversation on this desk, with its message box focused. */
 export function newConversation() {

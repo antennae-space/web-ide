@@ -16,6 +16,7 @@ import (
 )
 
 func (s *A) registerLLM() {
+	s.handle("llm.harness", s.handleHarnessSettings)
 	s.handle("llm.config", func(ctx context.Context, c *Client, p json.RawMessage) (any, error) {
 		return s.LLM.View(), nil
 	})

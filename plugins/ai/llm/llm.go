@@ -79,7 +79,9 @@ type Config struct {
 	ImageServer string `json:"imageServer,omitempty"`
 	ImageModel  string `json:"imageModel,omitempty"`
 	// Web: the provider of web_search and web_fetch ("": the tools are not offered), web.go.
-	Web Web `json:"web,omitzero"`
+	Web             Web                          `json:"web,omitzero"`
+	HarnessProfiles map[string]HarnessProfile    `json:"harnessProfiles,omitempty"`
+	ModelHarness    map[string]map[string]string `json:"modelHarness,omitempty"`
 }
 
 type Manager struct {
@@ -302,6 +304,7 @@ func (m *Manager) DeleteServer(id string) error {
 	if m.cfg.ImageServer == id {
 		m.cfg.ImageServer, m.cfg.ImageModel = "", ""
 	}
+	delete(m.cfg.ModelHarness, id)
 	return m.st.WriteJSON(configFile, m.cfg)
 }
 

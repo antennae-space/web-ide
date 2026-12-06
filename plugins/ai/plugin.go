@@ -134,6 +134,7 @@ type handler func(ctx context.Context, c *Client, p json.RawMessage) (any, error
 var global = map[string]bool{
 	"llm.config": true, "llm.models": true, "llm.quota": true, "llm.select": true, "llm.children": true, "llm.image": true, "llm.web": true, "llm.server.save": true, "llm.server.delete": true,
 	"models.list": true, "models.delete": true,
+	"llm.harness": true,
 }
 
 // handle registers a method of the plugin, run in the project of the window that calls it.

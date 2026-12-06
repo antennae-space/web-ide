@@ -87,6 +87,7 @@ interface Update {
   ticket?: Chat['ticket']
   requestedEffort?: Chat['requestedEffort']
   effortPolicy?: Chat['effortPolicy']
+  harness?: Chat['harness']
   delegationTurn?: string
   queue: Chat['queue']
   approval?: Chat['approval']
@@ -142,6 +143,7 @@ on('assistant.update', (u: Update) => {
       c.ticket = u.ticket
       c.requestedEffort = u.requestedEffort
       c.effortPolicy = u.effortPolicy
+      c.harness = u.harness
       c.delegation = u.delegationTurn ? { turn: u.delegationTurn } : undefined
       c.queue = u.queue ?? []
       c.resetAt = u.resetAt
@@ -385,6 +387,7 @@ export async function send(text: string, parts: Part[], attachments: ChatMessage
     server: config.server,
     model: config.model,
     mode: currentMode(),
+    harness: chat.harness || undefined,
     options: assistantOptions(),
     ticket: chat.ticket,
     adoptedBy: chat.adoptedBy,

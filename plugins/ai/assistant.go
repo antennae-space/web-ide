@@ -156,6 +156,7 @@ type assistantUpdate struct {
 	Nested          []engine.NestedFile    `json:"nested,omitempty"`
 	Server          string                 `json:"server"`
 	Model           string                 `json:"model"`
+	Harness         string                 `json:"harness,omitempty"`
 	Parent          string                 `json:"parent,omitempty"`
 	Agent           *engine.SubAgent       `json:"agent,omitempty"`
 	Children        []string               `json:"children,omitempty"`
@@ -170,7 +171,7 @@ type assistantUpdate struct {
 
 func updateOf(c *engine.Chat, state string, ahead, from int) assistantUpdate {
 	u := assistantUpdate{ID: c.ID, State: state, Ahead: ahead, Title: c.Title, Mode: c.Mode, Ticket: c.Ticket, Queue: c.Queue, Approval: c.Approval,
-		ResetAt: c.ResetAt, Nested: c.Nested, Server: c.Server, Model: c.Model, Parent: c.Parent, Agent: c.Agent, Children: c.Children, Dismissed: c.Dismissed, GenMs: c.GenMs, Cost: c.Cost, Tainted: c.Tainted, From: from, Count: len(c.Messages)}
+		ResetAt: c.ResetAt, Nested: c.Nested, Server: c.Server, Model: c.Model, Harness: c.Harness, Parent: c.Parent, Agent: c.Agent, Children: c.Children, Dismissed: c.Dismissed, GenMs: c.GenMs, Cost: c.Cost, Tainted: c.Tainted, From: from, Count: len(c.Messages)}
 	if c.MCPProject != "" || c.RequestedEffort != "" {
 		u.RequestedEffort = c.RequestedEffort
 		u.EffortPolicy = effortPolicy(c, opt(c))

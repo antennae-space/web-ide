@@ -52,20 +52,24 @@ func (s *A) assistantTool(r *assistantRun, ref *runtimeRef, call engine.ToolCall
 		}
 	}()
 	r.mu.Lock()
-	dev := r.chat.MCPDevelopment
-	execution := r.chat.SupervisorExecution()
-	analysis := r.chat.Delegation != nil && !dev && !execution
-	r.mu.Unlock()
-
-	var plugin func(string) (plugins.AssistantToolDescriptor, bool)
-	if !dev && !execution && !analysis {
-		plugin = s.pod.AssistantTool
+	entry, err := s.resolveChatTool(r.chat, call.Function.Name)
+	if r.chat.Running != nil && r.chat.Running.ProfileTools != nil && r.chat.Running.ProfileTools[call.Function.Name] != entry.id.stable() {
+		r.mu.Unlock()
+		return harnessToolDenied()
 	}
-	entry, err := assistantTools.resolve(call.Function.Name, plugin)
+	r.mu.Unlock()
 	if err != nil {
 		return fail(r, err)
 	}
 	return s.dispatchTool(r, ref, entry, call, mode)
+}
+
+func (s *A) resolveChatTool(c *engine.Chat, name string) (toolEntry, error) {
+	var plugin func(string) (plugins.AssistantToolDescriptor, bool)
+	if !c.MCPDevelopment && c.Delegation == nil {
+		plugin = s.pod.AssistantTool
+	}
+	return assistantTools.resolve(name, plugin)
 }
 
 // dispatchTool authorizes and executes a resolved tool with the same arguments.

@@ -1,5 +1,7 @@
 # AI plugin
 
+Harness profiles and model assignments use the existing Assistant configuration (`llm.json`). The conversation stores only its selected profile ID. `harness.go` intersects an editable profile with the ordered registry entries already available to the conversation. The running request keeps the offered registry IDs for dispatch and recovery. The canonical checks and approvals stay in the shared dispatcher. The Tool menu and Assistant settings share the [profile editor](../../docs/guide.md#try-a-harness-profile).
+
 The MCP tools `assistant_list`, `assistant_read`, `assistant_send` and `assistant_start` use the same conversations and turn loop as the Assistant tool. The MCP grant and `cwd` select the project. A Supervisor with an Assistant grant runs its own read-only analysis, starts a permitted [Assistant mode](../../docs/design/kanban.md#supervisor-assistant-execution), inspects ACP delegations in granted projects and worktrees with `assistant_list` and `assistant_read`, and reads or steers conversations with a current Kanban link in its granted project and worktree (`mcp_assistant.go`: `mcpChatAllowedIn` keeps the two authorizations apart, `supervisorChatAllowed` for the ticket chats). Conversations started or steered by Developer through MCP can ask the user for input.
 
 A Developer with an Assistant grant can use `kanban_develop` to start a linked Build conversation in a prepared ticket worktree. The Assistant and ACP share the development reservation for the worktree. Manual Developers use the usual Assistant model by default.

@@ -297,6 +297,7 @@ export interface Chat {
   server: string
   model: string
   messages: ChatMessage[]
+  harness?: string
   /** Index from which reported usages count again (after a compaction). */
   resetAt?: number
   /** Instruction files of subfolders added to the context when the assistant first touched them (relative paths). */
