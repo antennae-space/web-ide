@@ -40,7 +40,7 @@ func TestMCPSupervisorExecution(t *testing.T) {
 	}
 	const merge = "git merge --ff-only ticket-fixture"
 	const publish = "gh release create v0.0.0-fixture"
-	const build = "printf approved > release-check.txt"
+	const build = "printf approved >> release-check.txt"
 	bash := func(id, command string) [3]string {
 		raw, _ := json.Marshal(map[string]string{"command": command})
 		return [3]string{id, "bash", string(raw)}
@@ -132,6 +132,12 @@ func TestMCPSupervisorExecution(t *testing.T) {
 			t.Fatalf("want %s, got %+v", state, got)
 		}
 	}
+	waitAfterApproval := func(result mcpTurn) {
+		t.Helper()
+		// The approval RPC acknowledges the reply before the run consumes it.
+		ws.waitUpdate(result.Chat, idle)
+		wait(result, "completed")
+	}
 	requestTools := func() []string {
 		model.mu.Lock()
 		defer model.mu.Unlock()
@@ -199,13 +205,29 @@ func TestMCPSupervisorExecution(t *testing.T) {
 		ap := u["approval"].(map[string]any)
 		ws.call("assistant.approve", map[string]any{"id": release.Chat, "approval": ap["id"], "allow": command == build})
 	}
-	wait(release, "completed")
+	waitAfterApproval(release)
 	for path, want := range map[string]string{
 		filepath.Join(dir, "release-check.txt"): "approved", filepath.Join(dir, "build/notes.txt"): "fixture", outside: "OTHER PROJECT SECRET",
 	} {
 		if got, err := os.ReadFile(path); err != nil || string(got) != want {
 			t.Fatalf("%s: %q, %v", path, got, err)
 		}
+	}
+	chat = ws.call("assistant.open", map[string]any{"id": release.Chat})["result"].(map[string]any)["chat"].(map[string]any)
+	wantResults := map[string]string{"merge": "denied", "publish": "denied", "build": "ok"}
+	seen := map[string]bool{}
+	for _, row := range chat["messages"].([]any) {
+		message := row.(map[string]any)
+		id, _ := message["tool_call_id"].(string)
+		if want, ok := wantResults[id]; ok {
+			if seen[id] || message["status"] != want {
+				t.Fatalf("tool result %s: repeated=%t, status=%v, want %s", id, seen[id], message["status"], want)
+			}
+			seen[id] = true
+		}
+	}
+	if len(seen) != len(wantResults) {
+		t.Fatalf("missing tool results: got %v, want %v", seen, wantResults)
 	}
 	readArgs := args(release)
 	readArgs["tools"] = true
@@ -224,7 +246,7 @@ func TestMCPSupervisorExecution(t *testing.T) {
 			wait(read, "waiting_user")
 			ap := u["approval"].(map[string]any)
 			ws.call("assistant.approve", map[string]any{"id": read.Chat, "approval": ap["id"], "allow": false})
-			wait(read, "completed")
+			waitAfterApproval(read)
 			chat := ws.call("assistant.open", map[string]any{"id": read.Chat})["result"].(map[string]any)["chat"].(map[string]any)
 			results := map[string]map[string]any{}
 			for _, row := range chat["messages"].([]any) {
