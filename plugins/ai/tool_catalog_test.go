@@ -85,7 +85,7 @@ func TestLegacyToolCatalog(t *testing.T) {
 		}
 		for _, tc := range cases {
 			t.Run(fmt.Sprintf("%s/%t", tc.name, configured), func(t *testing.T) {
-				defs := s.legacyToolCatalog(rt, &tc.chat, tc.effort)
+				defs := s.legacyToolCatalog(rt, &tc.chat, tc.effort, false)
 				wire, err := json.Marshal(defs)
 				if err != nil {
 					t.Fatal(err)

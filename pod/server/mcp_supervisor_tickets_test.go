@@ -115,7 +115,14 @@ func TestMCPSupervisorTicketConversations(t *testing.T) {
 		42: {"dev42": "dev", "bydev": "correction", "plan42": "briefing", "subagent": "dev"},
 		43: {"dev43": "dev", "wrongticket": "dev"},
 	}
+	goalChecked := false
 	installKanban := func(s *Server) {
+		s.handle("kanban.assistantTool", func(_ context.Context, _ *Client, _ json.RawMessage) (any, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			goalChecked = true
+			return nil, fmt.Errorf("unexpected Kanban mutation")
+		})
 		s.handle("kanban.get", func(_ context.Context, c *Client, raw json.RawMessage) (any, error) {
 			var a struct{ ID int64 }
 			if err := json.Unmarshal(raw, &a); err != nil {
@@ -304,6 +311,37 @@ func TestMCPSupervisorTicketConversations(t *testing.T) {
 		t.Fatal("the Supervisor is given a shell command tool")
 	}
 
+	// Todo uses the existing Assistant read and steer grants, and has no Kanban side effect.
+	todoArgs := func(cwd, chat, action string, change map[string]any) map[string]any {
+		args := map[string]any{"cwd": cwd, "chat": chat, "action": action}
+		if change != nil {
+			args["change"] = change
+		}
+		return args
+	}
+	todo := func(m *mcpClient, chat, action string, change map[string]any) string {
+		t.Helper()
+		return m.ok("assistant_todo", todoArgs(wt42, chat, action, change))
+	}
+	denied(noassist, "assistant_todo", todoArgs(wt42, "dev42", "list", nil), "unavailable to this MCP profile")
+	denied(childDev, "assistant_todo", todoArgs(wt42, "dev42", "enable", nil), "unavailable to this MCP profile")
+	denied(rootonly, "assistant_todo", todoArgs(dir, "dev42", "list", nil), "conversation is unavailable")
+	denied(worktree, "assistant_todo", todoArgs(wt42, "dev43", "enable", nil), "conversation is unavailable")
+	denied(family, "assistant_todo", todoArgs(wt42, "subagent", "enable", nil), "conversation is unavailable")
+	denied(family, "assistant_todo", todoArgs(wt42, "deleg", "enable", nil), "conversation is unavailable")
+	wants(todo(family, "deleg", "list", nil), `"revision":0`)
+	wants(todo(family, "dev42", "enable", nil), `"revision":1`)
+	wants(todo(worktree, "dev42", "add", map[string]any{"title": "Supervisor fixture", "goal": 42}), `"task_id":1`)
+	wants(todo(family, "dev42", "update", map[string]any{"task_id": 1, "status": "completed"}), `"revision":3`)
+	wants(todo(family, "dev42", "list", nil), `"title":"Supervisor fixture"`, `"status":"completed"`, `"goal":42`)
+	wants(todo(family, "bydev", "list", nil), `"revision":0`)
+	mu.Lock()
+	mutated := goalChecked
+	mu.Unlock()
+	if mutated || aiOf(s).Running("dev42") {
+		t.Fatal("Todo must leave Kanban and Assistant execution unchanged")
+	}
+
 	// F8. The same access after a pod restart: the grant and the ticket link come from the
 	// persisted project and the current Kanban link.
 	stopPod(s, ts)
@@ -314,6 +352,7 @@ func TestMCPSupervisorTicketConversations(t *testing.T) {
 	wants(got, "dev42", "plan42", "bydev")
 	absent(got, "plain1", "subagent", "unlinked", "wrongticket", "missingticket")
 	wants(read(family2, wt42, "dev42", 4, 0), "Supervisor steer", "Steered answer")
+	wants(todo(family2, "dev42", "list", nil), `"title":"Supervisor fixture"`, `"status":"completed"`)
 	sent = family2.ok("assistant_send", map[string]any{"cwd": wt42, "chat": "dev42", "message": "Steer after restart"})
 	wants(sent, "Message sent")
 	denied(foreign2, "assistant_list", map[string]any{"cwd": wt42}, "not granted")
@@ -322,6 +361,8 @@ func TestMCPSupervisorTicketConversations(t *testing.T) {
 	delete(links[42], "dev42")
 	mu.Unlock()
 	absent(list(family2, wt42), "dev42")
+	denied(family2, "assistant_todo", todoArgs(wt42, "dev42", "list", nil), "conversation is unavailable")
+	denied(family2, "assistant_todo", todoArgs(wt42, "dev42", "remove", map[string]any{"task_id": 1}), "conversation is unavailable")
 	for _, tool := range []string{"assistant_read", "assistant_send"} {
 		denied(family2, tool, map[string]any{"cwd": wt42, "chat": "dev42", "message": "should be refused"}, "conversation is unavailable")
 	}

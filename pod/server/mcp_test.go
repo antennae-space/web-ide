@@ -11,10 +11,8 @@ import (
 	"testing"
 )
 
-// supervisorOnly is how many tools of the MCP are granted to the Supervisor profile only: the
-// six of the Agents tool (agent_providers, agent_start, agent_list, agent_read, agent_send,
-// agent_stop), listed by the AI plugin.
-const supervisorOnly = 6
+// The Supervisor's agent tools and assistant_todo are hidden from Developers.
+const supervisorOnly = 7
 
 const acpAssistantOnly = 3 // assistant_wait, assistant_stop and assistant_resume
 
@@ -109,8 +107,7 @@ func TestMCP(t *testing.T) {
 	if res, _ := m.post(map[string]any{"jsonrpc": "2.0", "method": "notifications/initialized"}); res.StatusCode != http.StatusAccepted {
 		t.Fatalf("notification: %d", res.StatusCode)
 	}
-	// The six tools of the Agents (agent_*) are granted to the Supervisor profile only, so a
-	// Developer bearer lists the rest.
+	// A Developer bearer lists its allowed tools.
 	if tools := m.rpc("tools/list", nil)["tools"].([]any); len(tools) != len(mcpTools)+len(s.plugins.tools)+len(s.plugins.mcp)-supervisorOnly-acpAssistantOnly {
 		t.Fatalf("tools: %d", len(tools))
 	}
@@ -253,10 +250,16 @@ func TestMCPProfiles(t *testing.T) {
 		}
 		denied(supervisor, name, map[string]any{"cwd": dir}, "unavailable")
 	}
+	if listed(supervisor, "assistant_todo") || listed(developer, "assistant_todo") {
+		t.Fatal("Todo must require the Supervisor profile and its Assistant grant")
+	}
 	grant.Assistant = true
 	grants["supervisor"] = grant
 	if err := s.Store.WriteJSON(mcpClients, grants); err != nil {
 		t.Fatal(err)
+	}
+	if !listed(supervisor, "assistant_todo") {
+		t.Fatal("the Supervisor Assistant grant should include Todo")
 	}
 	if !listed(supervisor, "assistant_start") || listed(supervisor, "kanban_develop") || listed(supervisor, "kanban_reply") {
 		t.Fatal("the Assistant grant must not expose ticket conversation steering")

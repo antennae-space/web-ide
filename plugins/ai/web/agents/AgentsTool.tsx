@@ -4,6 +4,7 @@ import { createEffect, createResource, createSignal, For, Match, on, onCleanup, 
 import { DiffBlock, Markdown } from '../llm/parts'
 import { Elapsed, follow, useFold } from '../llm/Thread'
 import { stickToEnd } from '../llm/stick'
+import { TaskPanel } from '../llm/TaskPanel'
 import {
   active,
   answerAgent,
@@ -149,6 +150,7 @@ function Launcher() {
 function SessionView(props: { id: string }) {
   const info = () => sessions().find((s) => s.id === props.id)
   const entries = () => threads[props.id]?.entries ?? []
+  const plan = () => entries().findLast((entry) => entry.kind === 'plan')?.plan ?? []
   onMount(() => void loadThread(props.id).catch(errorToast))
   // Every growth of the thread follows while the view is at the end (llm/stick.ts).
   let scroller!: HTMLDivElement
@@ -220,6 +222,9 @@ function SessionView(props: { id: string }) {
               </Show>
             </div>
           </div>
+          <Show when={plan().length}>
+            <TaskPanel label={t('Plan')} tasks={plan().map((item) => ({ title: item.content, status: item.status }))} testId="agent-plan" />
+          </Show>
           <AgentComposer id={props.id} onSent={() => thread.reset()} head={<AgentStatusBar id={props.id} onStats={() => setView('stats')} narrow={() => (side() && wide() ? width() * prefs.agentsSplit : width()) < 420} />} />
         </div>
         <Show when={side()}>
@@ -280,21 +285,6 @@ function EntryView(props: { id: string; entry: Entry; index: number; live: boole
       </Match>
       <Match when={e().kind === 'tool'}>
         <ToolView entry={e()} />
-      </Match>
-      <Match when={e().kind === 'plan'}>
-        <div class="agent-plan" data-testid="agent-plan">
-          <div class="agent-plan-head">
-            <Icon name="check" size={13} /> {t('Plan')}
-          </div>
-          <For each={e().plan ?? []}>
-            {(p) => (
-              <div class={`agent-plan-item ${p.status ?? ''}`}>
-                <span class="agent-plan-mark">{p.status === 'completed' ? '✓' : p.status === 'in_progress' ? '▸' : '○'}</span>
-                {p.content}
-              </div>
-            )}
-          </For>
-        </div>
       </Match>
       <Match when={e().kind === 'permission'}>
         <PermissionCard id={props.id} entry={e()} index={props.index} />

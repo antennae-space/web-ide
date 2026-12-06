@@ -87,6 +87,7 @@ flowchart LR
 - `speech` [ai]: Local speech recognition: Whisper (tiny) in the browser, fed by a fake microphone playing e2e/audio/jfk.wav; live dictation (words in the box before the stop, one undo per segment), then the dictation transcribed at the stop
 - `subagents` [ai]: Sub-agents: the parent delegates with spawn_agent (a card in its thread); the child notes and asks; the parent
 - `sync`: Settings sync (milestone 4): two pods of one account
+- `todo` [ai]: Assistant Todo tools, current task state after compaction and reload, a separate conversation, and the panel on a phone.
 - `forwards` [previews]: Port forwards of an SSH project (Port forwards and previews tool) through the SSH server of the tests (sshtestd, built here): add, use
 
 ## Invariants and pitfalls

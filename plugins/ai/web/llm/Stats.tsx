@@ -385,6 +385,7 @@ const partLabel = (p: Part) =>
     : (
         {
           system: t('System prompt and tools'),
+          todo: t('Todo'),
           user: t('Your messages'),
           summary: t('Summaries'),
           assistant: t('Answers and calls'),

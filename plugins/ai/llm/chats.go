@@ -70,6 +70,14 @@ CREATE TABLE IF NOT EXISTS messages (
   data TEXT NOT NULL,
   PRIMARY KEY (chat_id, seq)
 );
+CREATE TABLE IF NOT EXISTS chat_todo (
+  chat_id TEXT PRIMARY KEY REFERENCES chats(id) ON DELETE CASCADE,
+  data TEXT NOT NULL,
+  next_id INTEGER NOT NULL,
+  last_call TEXT NOT NULL,
+  last_revision INTEGER NOT NULL,
+  last_task INTEGER NOT NULL
+);
 CREATE INDEX IF NOT EXISTS chats_updated ON chats(updated DESC);
 `
 

@@ -38,10 +38,10 @@ func harnessOptions(o assistant.Options, p *llm.HarnessProfile) assistant.Option
 
 // profileTools keeps only entries that would dispatch to the same implementation.
 // This also handles a plugin whose public name collides with that of a native tool.
-func (s *A) profileTools(rt *runtime.Runtime, c *engine.Chat, effort bool) []toolEntry {
+func (s *A) profileTools(rt *runtime.Runtime, c *engine.Chat, effort, todo bool) []toolEntry {
 	var out []toolEntry
-	for _, entry := range s.availableTools(rt, c, effort) {
-		resolved, err := s.resolveChatTool(c, entry.def.Name)
+	for _, entry := range s.availableTools(rt, c, effort, todo) {
+		resolved, err := s.resolveChatTool(c, entry.def.Name, todo)
 		if err == nil && resolved.id == entry.id {
 			out = append(out, entry)
 		}
@@ -49,10 +49,10 @@ func (s *A) profileTools(rt *runtime.Runtime, c *engine.Chat, effort bool) []too
 	return out
 }
 
-func (s *A) profileCatalog(rt *runtime.Runtime, c *engine.Chat, effort bool, p *llm.HarnessProfile) ([]json.RawMessage, map[string]string) {
+func (s *A) profileCatalog(rt *runtime.Runtime, c *engine.Chat, effort, todo bool, p *llm.HarnessProfile) ([]json.RawMessage, map[string]string) {
 	var defs []json.RawMessage
 	offered := map[string]string{}
-	for _, entry := range s.profileTools(rt, c, effort) {
+	for _, entry := range s.profileTools(rt, c, effort, todo) {
 		id := entry.id.stable()
 		if !slices.Contains(p.EnabledTools, id) {
 			continue
@@ -86,11 +86,12 @@ func (s *A) profileCallAllowed(rt *runtime.Runtime, c *engine.Chat, offered map[
 	if id == "" || !boolOr(opt(c).Tools, true) {
 		return false
 	}
-	entry, err := s.resolveChatTool(c, name)
+	todo := c.Running != nil && c.Running.TodoTools && todoSupported(c)
+	entry, err := s.resolveChatTool(c, name, todo)
 	if err != nil || entry.id.stable() != id {
 		return false
 	}
-	for _, available := range s.availableTools(rt, c, offered[engine.SetEffortDef.Name] != "") {
+	for _, available := range s.availableTools(rt, c, offered[engine.SetEffortDef.Name] != "", todo) {
 		if available.id == entry.id {
 			return true
 		}

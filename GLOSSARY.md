@@ -398,6 +398,9 @@ _Avoid_: CLI agent, external agent; for the assistant
 A thread of the assistant: the messages, its tool calls and its mode.
 _Avoid_: chat, session
 
+**Todo**
+The ordered tasks of one Assistant conversation. Each task has a stable id and a status. A Todo can show an active task, blockers and references to Kanban goals. A task records work in progress. A Kanban goal records acceptance.
+
 **Session**
 A run of an agent, from its start to its end, with its thread.
 _Avoid_: conversation; for the state of a desk

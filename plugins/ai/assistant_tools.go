@@ -44,7 +44,7 @@ func fail(r *assistantRun, err error) assistant.ToolResult {
 
 func failf(format string, a ...any) error { return fmt.Errorf(format, a...) }
 
-// assistantTool resolves a Legacy call and dispatches it with the conversation's checks.
+// assistantTool resolves a model call and dispatches it with the conversation's checks.
 func (s *A) assistantTool(r *assistantRun, ref *runtimeRef, call engine.ToolCall, mode string) (res assistant.ToolResult) {
 	defer func() {
 		if p := recover(); p != nil {
@@ -52,7 +52,7 @@ func (s *A) assistantTool(r *assistantRun, ref *runtimeRef, call engine.ToolCall
 		}
 	}()
 	r.mu.Lock()
-	entry, err := s.resolveChatTool(r.chat, call.Function.Name)
+	entry, err := s.resolveChatTool(r.chat, call.Function.Name, todoSupported(r.chat) && todoBatch(r.chat) != "")
 	if r.chat.Running != nil && r.chat.Running.ProfileTools != nil && r.chat.Running.ProfileTools[call.Function.Name] != entry.id.stable() {
 		r.mu.Unlock()
 		return harnessToolDenied()
@@ -64,7 +64,10 @@ func (s *A) assistantTool(r *assistantRun, ref *runtimeRef, call engine.ToolCall
 	return s.dispatchTool(r, ref, entry, call, mode)
 }
 
-func (s *A) resolveChatTool(c *engine.Chat, name string) (toolEntry, error) {
+func (s *A) resolveChatTool(c *engine.Chat, name string, todo bool) (toolEntry, error) {
+	if todo && todoTool(name) {
+		return assistantTools.resolve(name, nil)
+	}
 	var plugin func(string) (plugins.AssistantToolDescriptor, bool)
 	if !c.MCPDevelopment && c.Delegation == nil {
 		plugin = s.pod.AssistantTool
@@ -93,6 +96,15 @@ func (s *A) dispatchTool(r *assistantRun, ref *runtimeRef, entry toolEntry, call
 	r.mu.Unlock()
 	if !allowed || entry.id.owner != "" && (dev || execution || analysis) {
 		return assistant.ToolResult{Content: "Tool unavailable in this MCP conversation.", Status: "denied", Summary: assistant.T("not allowed", nil).Raw()}
+	}
+	if entry.id.owner == "" && todoTool(name) {
+		r.mu.Lock()
+		batch := todoBatch(r.chat)
+		r.mu.Unlock()
+		if batch == "" {
+			return fail(r, i18n.New("Todo was not offered for this request"))
+		}
+		return s.assistantTodoTool(r, call, batch)
 	}
 	root := ref.rt.Root
 	approvedSecret := false

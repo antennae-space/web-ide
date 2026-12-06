@@ -31,7 +31,7 @@ func TestHarnessCatalogAndPermissions(t *testing.T) {
 		Overrides:    map[string]llm.ToolOverride{"native:read_file": {Description: "Read the synthetic fixture."}},
 	}
 	c := &engine.Chat{ID: "profile-fixture", Mode: engine.Build}
-	defs, offered := s.profileCatalog(rt, c, true, p)
+	defs, offered := s.profileCatalog(rt, c, true, false, p)
 	var names []string
 	for _, raw := range defs {
 		var def struct {
@@ -83,7 +83,7 @@ func TestHarnessCatalogAndPermissions(t *testing.T) {
 		t.Fatalf("approval kinds: %+v", *seen)
 	}
 	c.MCPProject, c.Delegation = project, &engine.Delegation{}
-	_, scoped := s.profileCatalog(rt, c, true, p)
+	_, scoped := s.profileCatalog(rt, c, true, false, p)
 	if len(scoped) != 2 || scoped["read_file"] == "" || scoped["list_dir"] == "" {
 		t.Fatalf("MCP analysis catalog: %v", scoped)
 	}
@@ -91,7 +91,7 @@ func TestHarnessCatalogAndPermissions(t *testing.T) {
 		t.Fatal("a previous offer widened the current MCP scope")
 	}
 	c.MCPTextOnly = true
-	if defs, offered := s.profileCatalog(rt, c, true, p); len(defs) != 0 || len(offered) != 0 {
+	if defs, offered := s.profileCatalog(rt, c, true, false, p); len(defs) != 0 || len(offered) != 0 {
 		t.Fatalf("text-only profile offered tools: %v", offered)
 	}
 }

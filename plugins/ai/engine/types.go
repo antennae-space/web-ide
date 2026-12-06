@@ -130,6 +130,8 @@ type Running struct {
 	// ProfileTools binds each offered name to its registry ID across a resumed request.
 	// An empty map denies all calls. A nil map keeps Legacy dispatch.
 	ProfileTools map[string]string `json:"profileTools,omitzero"`
+	TodoTokens   int               `json:"todoTokens,omitempty"`
+	TodoTools    bool              `json:"todoTools,omitempty"`
 	// The command of the tool call running, in the keeper: a process (bash) or a console
 	// (run_command), and its deadline (Unix ms).
 	Proc    string `json:"proc,omitempty"`
@@ -162,6 +164,10 @@ type QueuedMessage struct {
 	Author string `json:"author,omitempty"`
 }
 
+// TodoListContext replaces the saved list result in model history. Each request carries
+// its own authoritative snapshot.
+const TodoListContext = "Read the current list in the conversation Todo."
+
 // Message of the conversation: the API fields, then the fields of the page.
 type Message struct {
 	Role       string          `json:"role"`
@@ -174,6 +180,8 @@ type Message struct {
 	Display     string          `json:"display,omitempty"`
 	Attachments json.RawMessage `json:"attachments,omitempty"`
 	Usage       json.RawMessage `json:"usage,omitempty"`
+	TodoTokens  int             `json:"todoTokens,omitempty"`
+	TodoBatch   string          `json:"todoBatch,omitempty"`
 	Error       string          `json:"error,omitempty"`
 	// Status of a tool result: ok, error, denied.
 	Status string `json:"status,omitempty"`

@@ -85,8 +85,16 @@ func (s *A) inspectHarness(ctx context.Context, c *Client, cc chatCtx, raw json.
 	tools := []inspectedTool{}
 	if !chat.MCPTextOnly && boolOr(o.Tools, true) && (!info.found || info.caps.Tools) {
 		effort := info.caps.Thinking && boolOr(o.Think, true) && o.EffortTool && dynamicEffort(o)
-		for _, entry := range s.availableTools(ref.rt, chat, effort) {
-			resolved, err := s.resolveChatTool(chat, entry.def.Name)
+		todo := false
+		if chat.ID != "" && todoSupported(chat) {
+			state, err := s.LLM.ConversationTodo(ctx, cc.loc, chat.ID)
+			if err != nil {
+				return nil, err
+			}
+			todo = state.Revision > 0
+		}
+		for _, entry := range s.availableTools(ref.rt, chat, effort, todo) {
+			resolved, err := s.resolveChatTool(chat, entry.def.Name, todo)
 			tools = append(tools, inspectedTool{ID: entry.id.stable(), Name: entry.def.Name, Definition: entry.def.JSON, Selectable: err == nil && resolved.id == entry.id})
 		}
 	}

@@ -41,7 +41,7 @@ var toolName = regexp.MustCompile(`^[a-z][a-z_0-9]*$`)
 
 var assistantTools = func() toolRegistry {
 	var entries []toolEntry
-	for _, d := range engine.NativeToolDefs() {
+	for _, d := range append(engine.NativeToolDefs(), todoDefinitions...) {
 		entries = append(entries, toolEntry{id: toolID{name: d.Name}, def: d})
 	}
 	registry, err := newToolRegistry(entries)
@@ -180,16 +180,16 @@ func (entry toolEntry) prepareToolCall(call engine.ToolCall) (engine.ToolCall, a
 }
 
 // legacyToolCatalog preserves the order of the native definitions, enabled
-// contributions, and the optional effort tool.
-func (s *A) legacyToolCatalog(rt *runtime.Runtime, c *engine.Chat, effort bool) []json.RawMessage {
+// contributions, the optional effort tool, and enabled Todo definitions.
+func (s *A) legacyToolCatalog(rt *runtime.Runtime, c *engine.Chat, effort, todo bool) []json.RawMessage {
 	var out []json.RawMessage
-	for _, entry := range s.availableTools(rt, c, effort) {
+	for _, entry := range s.availableTools(rt, c, effort, todo) {
 		out = append(out, entry.def.JSON)
 	}
 	return out
 }
 
-func (s *A) availableTools(rt *runtime.Runtime, c *engine.Chat, effort bool) []toolEntry {
+func (s *A) availableTools(rt *runtime.Runtime, c *engine.Chat, effort, todo bool) []toolEntry {
 	adopted := c.Agent != nil && c.Agent.Adopted
 	var out []toolEntry
 	offer := func(entry toolEntry) {
@@ -203,13 +203,18 @@ func (s *A) availableTools(rt *runtime.Runtime, c *engine.Chat, effort bool) []t
 	}
 	if c.MCPProject == "" {
 		for _, d := range s.pod.AssistantTools(rt) {
-			if entry, err := pluginToolEntry(d.Def.Name, d); err == nil {
+			if entry, err := pluginToolEntry(d.Def.Name, d); err == nil && !(todo && todoTool(d.Def.Name)) {
 				offer(entry)
 			}
 		}
 	}
 	if effort {
 		offer(assistantTools.native[engine.SetEffortDef.Name])
+	}
+	if todo {
+		for _, def := range todoDefinitions {
+			offer(assistantTools.native[def.Name])
+		}
 	}
 	return out
 }

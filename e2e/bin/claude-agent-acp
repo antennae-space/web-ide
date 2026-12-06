@@ -212,6 +212,7 @@ async function prompt(id, p) {
   update(sid, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'from the **fake agent**.' } })
   update(sid, { sessionUpdate: 'tool_call', toolCallId: `edit-${nextId++}`, title: 'Edit hello.txt', kind: 'edit', status: 'completed', content: [{ type: 'diff', path: file, oldText: 'hi\nthere', newText: 'hello\nthere' }], locations: [{ path: file }] })
   update(sid, { sessionUpdate: 'usage_update', used: 1234, size: 200000 })
+  if (text === 'hello') update(sid, { sessionUpdate: 'plan', entries: [{ content: 'Say hello', priority: 'high', status: 'completed' }, { content: 'Edit the file', priority: 'medium', status: 'completed' }] })
   update(sid, { sessionUpdate: 'session_info_update', title: 'Fake session' })
   s.turns++
   send({ id, result: done('end_turn') })

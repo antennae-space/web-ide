@@ -39,6 +39,9 @@ func mcpAssistantToolAllowed(c *engine.Chat, name string) bool {
 	if name == "compact_conversation" || name == "set_effort" {
 		return true
 	}
+	if todoTool(name) && todoSupported(c) {
+		return true
+	}
 	switch {
 	case c.MCPDevelopment:
 		return mcpDevelopmentTool(name)
