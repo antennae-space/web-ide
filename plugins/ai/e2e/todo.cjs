@@ -1,6 +1,6 @@
 // A scripted model exercises Todo with a real pod and browser.
 const http = require('http')
-const { run, openProject, assert, dropNotes, phoneShow } = require('../../../e2e/common.cjs')
+const { run, start: startBrowser, openProject, assert, dropNotes, phoneShow } = require('../../../e2e/common.cjs')
 
 const requests = []
 const text = (m) => m.content ?? ''
@@ -142,13 +142,23 @@ run(async ({ page }) => {
     assert(selected.tools.length === 1 && selected.tools[0].function.name === 'todo_list' && selected.tools[0].function.description === 'Read the synthetic task list.', 'the harness inspector can offer exactly one authorized Todo tool with an override')
     assert(listed.messages.some((m) => m.role === 'tool' && text(m).startsWith('Read the current list in the conversation Todo.')), 'a selected Todo tool uses native dispatch')
 
-    await page.setViewportSize({ width: 390, height: 740 })
-    if (!(await page.isVisible(panel))) await phoneShow(page, 'assistant')
-    const task = await page.locator(panel).boundingBox()
-    const composer = await page.locator(box).boundingBox()
-    assert(task && composer && task.x >= 0 && task.x + task.width <= 390 && composer.y >= task.y + task.height, 'Todo fits above the composer on a phone')
-    await page.locator(`${panel} summary`).click()
-    assert(!(await page.isVisible(`${panel} li`)) && (await page.isVisible(box)), 'on a phone the list folds without hiding the composer')
+    const mobile = await startBrowser({ mobile: true, viewport: { width: 390, height: 740 } })
+    try {
+      const phone = mobile.page
+      await openProject(phone)
+      if (!(await phone.isVisible('.phone-body .zone[data-tool=assistant]'))) await phoneShow(phone, 'assistant')
+      if (!(await phone.isVisible('.ai-side-list'))) await phone.getByTitle('Conversations of the project').tap()
+      await phone.locator('.ai-side-list').getByText('Todo baseline', { exact: true }).tap()
+      await phone.waitForSelector(`${panel} li[aria-current=step]:has-text("Verify fixture")`)
+      const task = await phone.locator(panel).boundingBox()
+      const composer = await phone.locator(box).boundingBox()
+      assert(task && composer && task.x >= 0 && task.x + task.width <= 390 && composer.y >= task.y + task.height, 'Todo fits above the composer on a phone')
+      await phone.locator(`${panel} summary`).tap()
+      assert(!(await phone.isVisible(`${panel} li`)) && (await phone.isVisible(box)), 'on a phone the list folds without hiding the composer')
+      assert(mobile.errors.length === 0, 'the phone flow has no page errors')
+    } finally {
+      await mobile.browser.close()
+    }
   } finally {
     model.close()
   }
