@@ -958,6 +958,14 @@ func (s *A) runCalls(r *assistantRun, ref *runtimeRef, calls []engine.ToolCall, 
 			r.mu.Unlock()
 			continue
 		}
+		if run := r.chat.Running; run != nil && discoveryTool(name) && run.ProfileTools[name] == (toolID{name: name}).stable() {
+			res := s.discoverTools(ref.rt, r.chat, call)
+			r.chat.Messages = append(r.chat.Messages, &engine.Message{Role: "tool", ToolCallID: call.ID, Name: name,
+				Content: assistant.String(res.Content), Status: res.Status, Summary: res.Summary, Failure: res.Failure})
+			s.publish(r, len(r.chat.Messages)-1)
+			r.mu.Unlock()
+			continue
+		}
 		if run := r.chat.Running; run != nil && run.ProfileTools != nil && !s.profileCallAllowed(ref.rt, r.chat, run.ProfileTools, name) {
 			res := harnessToolDenied()
 			r.chat.Messages = append(r.chat.Messages, &engine.Message{Role: "tool", ToolCallID: call.ID, Name: name,

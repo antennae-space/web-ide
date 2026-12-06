@@ -39,7 +39,8 @@ type HarnessCompaction struct {
 }
 
 type HarnessExperimental struct {
-	EffortTool *bool `json:"effortTool,omitempty"`
+	EffortTool    *bool `json:"effortTool,omitempty"`
+	ToolDiscovery bool  `json:"toolDiscovery,omitempty"`
 }
 
 var harnessIDs = []string{LegacyHarness, "pi", "opencode", "hermes", "deepseek", "shell-only", "local", "custom"}

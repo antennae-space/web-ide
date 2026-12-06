@@ -23,7 +23,7 @@ func TestHarnessSelectionAndPersistence(t *testing.T) {
 	if err := m.SetModelHarness("fixture", "model", "custom"); err != nil {
 		t.Fatal(err)
 	}
-	profile := json.RawMessage(`{"version":1,"enabledTools":["native:read_file"],"prompt":"Synthetic prompt"}`)
+	profile := json.RawMessage(`{"version":1,"enabledTools":["native:read_file"],"prompt":"Synthetic prompt","experimental":{"toolDiscovery":true}}`)
 	if err := m.SaveHarness("custom", profile); err != nil {
 		t.Fatal(err)
 	}
@@ -39,7 +39,8 @@ func TestHarnessSelectionAndPersistence(t *testing.T) {
 		if id != tc.want || (id == LegacyHarness) != (p == nil) {
 			t.Fatalf("%+v resolved to %q, %+v", tc, id, p)
 		}
-		if id == "custom" && (p.Prompt != "Synthetic prompt" || !slices.Equal(p.EnabledTools, []string{"native:read_file"})) {
+		if id == "custom" && (p.Prompt != "Synthetic prompt" || !slices.Equal(p.EnabledTools, []string{"native:read_file"}) ||
+			p.Experimental == nil || !p.Experimental.ToolDiscovery) {
 			t.Fatalf("profile did not persist: %+v", p)
 		}
 	}

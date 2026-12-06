@@ -415,6 +415,8 @@
   "— choose —": "— choisir —",
   "— server —": "— serveur —",
   "invalid questions": "questions invalides",
+  "invalid tool discovery arguments": "arguments de découverte des outils invalides",
+  "tool metadata": "métadonnées d’outil",
   "note too long": "note trop longue",
   "The system prompt starts with this template, followed by the instruction files and the list of skills, loaded like Claude Code. The project prompt ({build}, {plan} for the Plan mode, {briefing} for the Briefing mode) replaces the global one. Currently:": "Le prompt système commence par ce modèle, puis viennent les fichiers d’instructions et la liste des skills, chargés comme Claude Code. Le prompt du projet ({build}, {plan} pour le mode Plan, {briefing} pour le mode Briefing) remplace le global. En ce moment :",
   "Plan mode: explores and proposes a plan, without changing files (Shift+Tab for Build)": "Mode Plan : explore et propose un plan, sans modifier les fichiers (Maj+Tab pour passer en Build)",

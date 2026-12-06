@@ -46,6 +46,8 @@ The common dispatcher prepares the argument object before authorization. An adap
 
 `TestLegacyToolCatalog` compares the complete ordered definitions against fixtures captured before the registry. It covers the four modes, linked tickets, child and adopted conversations, and MCP restrictions with web and image tools both off and on. The AI and pod tests cover canonical arguments, collisions, plugin enablement, taint, saved command approval, workspace scope and Keeper resume. Run the parity checks with `make test`. After building the pod and front end, run `./e2e/run.sh llm plan orchestrator subagents keeper plugins capabilities mcptools doodle kanbanai preview agent`. These browser suites use fixtures and their own pod data.
 
+`tool_discovery.go` uses the same profile catalog and intersects it with the request's saved tool identities. It returns bounded metadata directly from the turn loop. Discovery adds two definitions for an eligible profile and keeps the ordinary definitions in place. Subsequent requests carry the discovery results in the history. Provider statistics measure the effect on prompt tokens and cache hits.
+
 ## Conversation Todo
 
 The conversation database stores an optional versioned Todo row with a foreign key to the conversation. Transcript saves and compaction leave that row intact. A write advances the revision atomically. Replace requires the current revision and retains the ids of tasks it keeps. The last native write receipt keeps a resumed call from repeating its change. Goal ids are references stored with the task.

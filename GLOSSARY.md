@@ -387,6 +387,9 @@ The ordered list of tool definitions the Assistant normally sends to a model for
 **Harness profile**
 A saved set of choices for the Assistant's model-facing tools, prompt and output settings. A conversation can use its model's profile or select its own.
 
+**Tool discovery**
+An optional way for a model to search and describe the tools offered to it by its harness profile. The Assistant checks current visibility before it returns metadata.
+
 **CodeMode**
 An experimental way for the Assistant to run a model-written JavaScript program that can call authorized tools within an isolated run.
 

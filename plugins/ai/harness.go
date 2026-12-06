@@ -49,14 +49,28 @@ func (s *A) profileTools(rt *runtime.Runtime, c *engine.Chat, effort, todo bool)
 	return out
 }
 
+func (s *A) enabledProfileTools(rt *runtime.Runtime, c *engine.Chat, effort, todo bool, p *llm.HarnessProfile) []toolEntry {
+	var out []toolEntry
+	for _, entry := range s.profileTools(rt, c, effort, todo) {
+		if slices.Contains(p.EnabledTools, entry.id.stable()) {
+			out = append(out, entry)
+		}
+	}
+	if discoveryEnabled(p) {
+		for _, d := range discoveryDefinitions {
+			if s.discoveryToolAvailable(c, d.Name) {
+				out = append(out, assistantTools.native[d.Name])
+			}
+		}
+	}
+	return out
+}
+
 func (s *A) profileCatalog(rt *runtime.Runtime, c *engine.Chat, effort, todo bool, p *llm.HarnessProfile) ([]json.RawMessage, map[string]string) {
 	var defs []json.RawMessage
 	offered := map[string]string{}
-	for _, entry := range s.profileTools(rt, c, effort, todo) {
+	for _, entry := range s.enabledProfileTools(rt, c, effort, todo, p) {
 		id := entry.id.stable()
-		if !slices.Contains(p.EnabledTools, id) {
-			continue
-		}
 		offered[entry.def.Name] = id
 		defs = append(defs, toolDefinition(entry, p.Overrides[id]))
 	}

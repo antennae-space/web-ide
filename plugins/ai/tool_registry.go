@@ -44,6 +44,9 @@ var assistantTools = func() toolRegistry {
 	for _, d := range append(engine.NativeToolDefs(), todoDefinitions...) {
 		entries = append(entries, toolEntry{id: toolID{name: d.Name}, def: d})
 	}
+	for _, d := range discoveryDefinitions {
+		entries = append(entries, toolEntry{id: toolID{name: d.Name}, def: d})
+	}
 	registry, err := newToolRegistry(entries)
 	if err != nil {
 		panic(err)
