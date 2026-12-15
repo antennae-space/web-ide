@@ -386,9 +386,10 @@ export async function closeConsole(id: string) {
   const c = allConsoles().find((x) => x.id === id)
   if (!c) return // already closed: the console.closed event removed it from the list
   try {
-    await api.rpcIn(c.project, 'console.close', { id })
+    await defaultClose(c) // the same seam as closeConsoles: the suite drives a failure here too
   } catch (e) {
     errorToast(e)
+    return // the console still runs in the pod: keep the item in the local list
   }
   setConsoles((l) => l.filter((c) => c.id !== id))
   disposeTerm(id)

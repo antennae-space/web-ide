@@ -101,6 +101,10 @@ run(async ({ page }) => {
   await goDesk(page, 2)
   await newTerminal(page, 'Ok')
   await newTerminal(page, 'Fail')
+  // A manual close that fails keeps the item in the local list: the desk removal still lists it.
+  await page.click('.console-tabs .tab:has-text("Fail") .tab-close')
+  await page.waitForSelector('.toast-error:has-text("close refused")')
+  assert((await consoleTabs(page)).includes('Fail'), 'the failed manual close keeps the tab listed: ' + (await consoleTabs(page)))
   await page.click('[data-testid=desk-2]', { button: 'right' })
   await page.click('.ctx-menu >> text=Remove the desk')
   await page.waitForSelector('.modal .confirm-text')
