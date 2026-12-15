@@ -3,6 +3,7 @@ package ai
 import (
 	"context"
 	"encoding/json"
+	"log"
 
 	"antennae.space/ide/lib/i18n"
 	"antennae.space/ide/plugins/ai/engine"
@@ -229,6 +230,11 @@ func (s *A) registerAssistant() {
 		chat, err := s.openChat(cc, a.ID)
 		if err != nil {
 			return nil, err
+		}
+		if canEnableTodo(chat) {
+			if _, err := s.conversationTodo(ctx, cc, chat); err != nil {
+				log.Printf("assistant: initialize Todo: %v", err)
+			}
 		}
 		state, ahead := s.stateOf(a.ID)
 		return map[string]any{"chat": chat, "state": state, "ahead": ahead}, nil

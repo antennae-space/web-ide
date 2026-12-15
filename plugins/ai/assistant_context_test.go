@@ -26,6 +26,27 @@ func TestWithContext(t *testing.T) {
 	}
 }
 
+func TestDefaultTodoScope(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		chat engine.Chat
+		want bool
+	}{
+		{"build", engine.Chat{Mode: engine.Build}, true},
+		{"unspecified mode", engine.Chat{}, false},
+		{"plan", engine.Chat{Mode: engine.Plan}, false},
+		{"briefing", engine.Chat{Mode: engine.Briefing}, false},
+		{"text only", engine.Chat{Mode: engine.Build, MCPTextOnly: true}, false},
+		{"analysis delegation", engine.Chat{Mode: engine.Build, MCPProject: "project"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := canEnableTodo(&tc.chat); got != tc.want {
+				t.Fatalf("canEnableTodo = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 // A disabled Todo leaves the model payload intact. An active Todo updates the tail
 // without changing the model's system prompt or the earlier cached message prefix.
 func TestTodoRequestPrefix(t *testing.T) {

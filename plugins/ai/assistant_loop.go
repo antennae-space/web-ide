@@ -755,7 +755,7 @@ func (s *A) runTurn(r *assistantRun) {
 		if !resumed {
 			var state llm.Todo
 			if todoSupported(r.chat) {
-				state, err = s.LLM.ConversationTodo(r.ctx, r.loc, r.id)
+				state, err = s.conversationTodo(r.ctx, chatCtx{r.loc, r.root}, r.chat)
 				if err != nil {
 					release()
 					if r.ctx.Err() == nil {

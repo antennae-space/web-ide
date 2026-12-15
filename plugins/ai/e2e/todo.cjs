@@ -1,5 +1,8 @@
 // A scripted model exercises Todo with a real pod and browser.
 const http = require('http')
+const fs = require('fs')
+const path = require('path')
+const { ws: WebSocket } = require(require.resolve('playwright-core/lib/utilsBundle', { paths: [path.join(__dirname, '../../../e2e')] }))
 const { run, start: startBrowser, openProject, assert, dropNotes, phoneShow } = require('../../../e2e/common.cjs')
 
 const requests = []
@@ -48,10 +51,39 @@ const ask = async (page, prompt) => {
   await page.waitForSelector('[data-testid=send]')
 }
 
+// Save old conversations without starting a turn or creating a Todo row.
+async function seedConversations() {
+  const projects = JSON.parse(fs.readFileSync(path.join(process.env.E2E_DATA, 'projects.json'), 'utf8'))
+  const project = projects.find((p) => p.path === path.join(process.env.E2E_WS, 'demo') && !p.parent)
+  if (!project) throw new Error('demo project not found')
+  const origin = process.env.E2E_URL
+  const ws = new WebSocket(origin.replace(/^http/, 'ws') + '/ws', { headers: { Origin: origin, Cookie: 'webide_token=' + process.env.E2E_TOKEN } })
+  const now = Date.now()
+  const chats = [
+    { id: 'todo-old-build', title: 'Old Build fixture', mode: 'build', created: now, updated: now, messages: [{ role: 'user', content: 'Old Build message' }] },
+    { id: 'todo-old-plan', title: 'Old Plan fixture', mode: 'plan', created: now, updated: now, messages: [{ role: 'user', content: 'Old Plan message' }] },
+  ]
+  try {
+    await new Promise((resolve, reject) => {
+      ws.on('error', reject)
+      ws.on('message', (raw) => {
+        const reply = JSON.parse(raw)
+        if (reply.error) return reject(new Error(reply.error.message))
+        if (reply.event === 'hello') ws.send(JSON.stringify({ id: 1, method: 'project.open', params: { id: project.id } }))
+        if (reply.id === 1 || reply.id === 2) ws.send(JSON.stringify({ id: reply.id + 1, method: 'llm.chats.save', params: { chat: chats[reply.id - 1] } }))
+        if (reply.id === 3) resolve()
+      })
+    })
+  } finally {
+    ws.close()
+  }
+}
+
 run(async ({ page }) => {
   await new Promise((resolve) => model.listen(0, '127.0.0.1', resolve))
   try {
     await openProject(page)
+    await seedConversations()
     await page.click('.rail-right .rail-btn[title^="Assistant"]')
     await page.click('.ai-empty button:has-text("Add a model server")')
     await page.fill('.ai-servers input[name=url]', `127.0.0.1:${model.address().port}`)
@@ -59,14 +91,35 @@ run(async ({ page }) => {
     await page.waitForSelector('.ai-server-row:has-text("127.0.0.1")')
     await page.click('.ai-servers .modal-head button')
     await page.waitForSelector('[data-testid=model-pill]:has-text("todo-model")')
+    const showSidebar = async () => {
+      if (!(await page.isVisible('.ai-side-list'))) await page.click('.ai-panel button[title="Conversations of the project"]')
+      await page.waitForSelector('.ai-side-list')
+    }
+    await showSidebar()
+    await page.locator('.ai-side-list').getByText('Old Build fixture', { exact: true }).click()
+    await page.waitForSelector(`${panel}:has-text("No tasks yet")`)
+    assert(requests.length === 0, 'opening an old Build conversation initializes an empty Todo without a model call')
+    await ask(page, 'Run Todo fixture')
+    await page.waitForSelector(`${panel} li[aria-current=step]:has-text("Verify fixture")`)
+    const oldRequests = requests.length
+    await page.reload()
+    await page.waitForSelector(`${panel} li[aria-current=step]:has-text("Verify fixture")`)
+    await showSidebar()
+    await page.locator('.ai-side-list').getByText('Old Plan fixture', { exact: true }).click()
+    await page.waitForSelector('.ai-msg.user:has-text("Old Plan message")')
+    assert((await page.locator(panel).count()) === 0, 'an old Plan conversation has no Todo from the Build conversation')
+    await showSidebar()
+    await page.locator('.ai-side-list').getByText('Old Build fixture', { exact: true }).click()
+    await page.waitForSelector(`${panel} li[aria-current=step]:has-text("Verify fixture")`)
+    assert(requests.length === oldRequests, 'reload and switching conversations do not call the model')
+    await page.click('[data-testid=assistant-new]')
+    if (await page.isVisible('.ai-side-list')) await page.click('.ai-panel button[title="Conversations of the project"]')
     const mode = page.locator('[data-testid=ai-mode]')
     for (let i = 0; i < 4 && !(await mode.textContent()).includes('Build'); i++) await mode.click()
 
     await ask(page, 'Todo baseline')
     const baseline = requests.at(-1)
-    assert(!baseline.tools.some((d) => d.function.name.startsWith('todo_')) && !baseline.messages.some((m) => text(m).includes(suffix)), 'Legacy request has no Todo tools or context')
-    assert((await page.locator(panel).count()) === 0, 'the inactive conversation has no Todo panel')
-    await page.getByRole('button', { name: 'Enable Todo' }).click()
+    assert(baseline.tools.some((d) => d.function.name === 'todo_list') && baseline.messages.some((m) => text(m).includes(suffix)), 'a Build conversation starts with Todo tools and context')
     await page.waitForSelector(`${panel}:has-text("No tasks yet")`)
 
     const start = requests.length
@@ -100,12 +153,17 @@ run(async ({ page }) => {
 
     await page.reload()
     await page.waitForSelector(`${panel} li[aria-current=step]:has-text("Verify fixture")`)
+    const beforeOpen = requests.length
     await page.click('[data-testid=assistant-new]')
+    for (let i = 0; i < 4 && !(await mode.textContent()).includes('Build'); i++) await mode.click()
     await ask(page, 'Separate conversation')
-    assert((await page.locator(panel).count()) === 0, 'another conversation does not display the Todo')
+    await page.waitForSelector(`${panel}:has-text("No tasks yet")`)
+    assert(!(await page.textContent(panel)).includes('Verify fixture'), 'another conversation has its own empty Todo')
+    const afterTurn = requests.length
     await page.click('.ai-panel button[title="Conversations of the project"]')
     await page.locator('.ai-side-list').getByText('Todo baseline', { exact: true }).click()
     await page.waitForSelector(`${panel} li:has-text("Verify fixture")`)
+    assert(requests.length === afterTurn && afterTurn === beforeOpen + 1, 'opening conversations does not call the model')
 
     const openHarness = async () => {
       await page.click('.zone[data-tool=assistant] [data-testid=zone-menu]')

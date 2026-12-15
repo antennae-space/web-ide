@@ -60,6 +60,19 @@ func canEnableTodo(c *engine.Chat) bool {
 	return todoSupported(c) && (c.Mode == engine.Build || c.Agent != nil)
 }
 
+// conversationTodo creates only the empty state, never deriving tasks from messages.
+func (s *A) conversationTodo(ctx context.Context, cc chatCtx, c *engine.Chat) (llm.Todo, error) {
+	state, err := s.LLM.ConversationTodo(ctx, cc.loc, c.ID)
+	if err != nil || state.Revision != 0 || !canEnableTodo(c) {
+		return state, err
+	}
+	state, _, err = s.LLM.ChangeTodo(ctx, cc.loc, c.ID, "enable", llm.TodoChange{}, "")
+	if err == nil {
+		s.emitAssistant(cc.root, "assistant.todo", map[string]string{"id": c.ID})
+	}
+	return state, err
+}
+
 func (s *A) changeTodo(ctx context.Context, cc chatCtx, id, action string, change llm.TodoChange, call string) (llm.TodoReceipt, error) {
 	_, receipt, err := s.LLM.ChangeTodo(ctx, cc.loc, id, action, change, call)
 	if err == nil {

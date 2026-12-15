@@ -118,7 +118,7 @@ With the same grant, a Supervisor reads and steers conversations with a current 
 
 `assistant_read` and `agent_read` select a transcript window with `last` (the number of entries to keep) and `offset` (the number of newest entries to skip). If the reply gives a `byte_offset`, pass it with the same arguments to read the rest of that window. Join the text from each reply without the byte continuation notes. Use the older-entry `offset` after you finish the window and reset `byte_offset` to zero. Read a settled transcript to keep the window stable between requests.
 
-A Supervisor with an Assistant grant can call `assistant_todo` for a conversation within that grant. Use `list` to read the current revision and task ids. Use `enable` in a Build conversation before making changes. Use `add`, `update`, `remove` and `focus` for individual changes. Use `replace` with the current revision and the full ordered task list to reorder it. A Todo edit records task state without starting an Assistant turn or changing the ticket.
+A Supervisor with an Assistant grant can call `assistant_todo` for a conversation within that grant. Use `list` to read the current revision and task ids. If the Todo has not been opened or used yet, use `enable` in a Build conversation before making changes. Use `add`, `update`, `remove` and `focus` for individual changes. Use `replace` with the current revision and the full ordered task list to reorder it. A Todo edit records task state without starting an Assistant turn or changing the ticket.
 
 #### Choose the Assistant's reasoning effort
 
@@ -227,7 +227,7 @@ On the ticket, *Generate the plan* starts a conversation in Plan mode: the model
 
 Your main folder is never touched: you can keep working there, or develop several tickets at once. Follow the work live, answer its questions, or stop and redirect it at any time.
 
-Select **Enable Todo** in an existing Build conversation or sub-agent conversation. Ask the Assistant to add tasks and update them as work progresses. The panel above the message box shows task status, focus and blockers. Select its heading to fold the list. The list survives reload, restart and compaction.
+Build conversations and sub-agent conversations have a Todo by default. Ask the Assistant to add tasks and update them as work progresses. The panel above the message box shows task status, focus and blockers. Select its heading to fold the list. The list survives reload, restart and compaction. Opening an older conversation starts with an empty Todo if it has none; it does not infer tasks from the conversation.
 
 Each conversation has its own Todo. A task can reference a Kanban goal by id. Check the goal separately after its acceptance criteria pass. The Agents tool shows the latest native **Plan** when an ACP agent provides one.
 
