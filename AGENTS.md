@@ -1,5 +1,14 @@
 # Notes for AI agents
 
+## Kanban workflow
+
+- Before editing any repository file, find or create a Kanban ticket and make sure it has a plan.
+- Start development through Kanban or reuse the ticket's existing worktree. Check the worktree path and branch against the ticket before editing.
+- The main checkout is reserved for the user. Agents edit and commit in the ticket worktree to avoid interfering with the user's work or other agents.
+- For a hotfix, create the ticket worktree first. Work directly on `main` only if the user explicitly authorizes it for that hotfix.
+- If the ticket or worktree is unavailable, report the blocker before editing.
+- Follow the [Kanban workflow](docs/design/kanban.md) for testing and handoff.
+
 Web IDE: a Go program, the pod (`pod/`), serving a SolidJS front end (`web/`) over a WebSocket, with its built-in plugins in `plugins/<id>/`; the same binary runs the relay (`relay/`), and both share `lib/`. Read these first:
 
 - [GLOSSARY.md](GLOSSARY.md): the words of the project, one meaning each. Use them in code, docs and UI texts; its *Conflicts* list the names still to fix.
