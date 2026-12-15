@@ -14,11 +14,12 @@ import (
 )
 
 const (
-	searchToolsName   = "search_tools"
-	describeToolName  = "describe_tool"
-	discoveryMatches  = 8
-	discoveryTermSize = 160
-	discoveryMaxBytes = 4096
+	searchToolsName      = "search_tools"
+	describeToolName     = "describe_tool"
+	discoveryMatches     = 8
+	discoveryTermSize    = 160
+	discoverySearchBytes = 1024
+	discoveryMaxBytes    = 4096
 	// This accommodates a 160-byte term even with JSON escaping.
 	discoveryCallBytes = 1024
 )
@@ -85,8 +86,12 @@ func (s *A) discoverTools(rt *runtime.Runtime, c *engine.Chat, call engine.ToolC
 func searchToolMetadata(visible []toolEntry, profile *llm.HarnessProfile, query string) []string {
 	query = strings.ToLower(strings.TrimSpace(query))
 	names := make([]string, 0, discoveryMatches)
+	size := 2 // JSON array brackets.
 	for _, entry := range visible {
 		name := entry.def.Name
+		if len(name) > discoveryTermSize {
+			continue
+		}
 		if !strings.Contains(name, query) {
 			var def struct{ Function struct{ Description string } }
 			_ = json.Unmarshal(toolDefinition(entry, profile.Overrides[entry.id.stable()]), &def)
@@ -94,7 +99,16 @@ func searchToolMetadata(visible []toolEntry, profile *llm.HarnessProfile, query 
 				continue
 			}
 		}
+		encoded, _ := json.Marshal(name)
+		added := len(encoded)
+		if len(names) > 0 {
+			added++ // JSON comma.
+		}
+		if size+added > discoverySearchBytes {
+			continue
+		}
 		names = append(names, name)
+		size += added
 		if len(names) == discoveryMatches {
 			break
 		}

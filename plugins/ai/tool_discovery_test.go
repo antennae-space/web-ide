@@ -160,6 +160,26 @@ func TestToolDiscoveryBounds(t *testing.T) {
 	if got := searchToolMetadata(catalog, &llm.HarnessProfile{}, ""); !slices.Equal(got, want[:8]) {
 		t.Fatalf("bounded search order: got %v, want %v", got, want[:8])
 	}
+	var longCatalog []toolEntry
+	var longNames []string
+	for i := range 8 {
+		name := fmt.Sprintf("fixture_%d_%s", i, strings.Repeat("a", discoveryTermSize-len("fixture_0_")))
+		longCatalog = append(longCatalog, toolEntry{def: assistant.Func(name, "Synthetic fixture", nil)})
+		longNames = append(longNames, name)
+	}
+	tooLong := strings.Repeat("b", discoveryTermSize+1)
+	longCatalog = append([]toolEntry{{def: assistant.Func(tooLong, "Synthetic fixture", nil)}}, longCatalog...)
+	last := "fixture_end_" + strings.Repeat("a", 30)
+	longCatalog = append(longCatalog, toolEntry{def: assistant.Func(last, "Synthetic fixture", nil)})
+	search := searchToolMetadata(longCatalog, &llm.HarnessProfile{}, "")
+	searchWire, err := json.Marshal(search)
+	expected := append(longNames[:6:6], last)
+	if err != nil || len(searchWire) != discoverySearchBytes || !slices.Equal(search, expected) {
+		t.Fatalf("search bounds: %d bytes, got %v, want %v, error %v", len(searchWire), search, expected, err)
+	}
+	if repeat, _ := json.Marshal(searchToolMetadata(longCatalog, &llm.HarnessProfile{}, "")); !bytes.Equal(searchWire, repeat) {
+		t.Fatal("search output changed for the same catalog")
+	}
 	props := map[string]any{"first": map[string]string{"type": "string"}}
 	for i := range 24 {
 		props[fmt.Sprintf("param_%02d_%s", i, strings.Repeat("<", 300))] = map[string]string{"type": "boolean"}

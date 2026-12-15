@@ -68,7 +68,7 @@ Open *Profile JSON* to edit the additional prompt, output limits, and compaction
 
 Use *Export JSON* to download the saved profile. Use *Import JSON* to replace the profile selected in the editor with a valid file. *Reset profile* restores the preset or clears *Custom*. Model and conversation selections stay in place when you import or reset. Tool IDs for a plugin can travel with a profile and take effect where the plugin offers those tools.
 
-To try tool discovery, set `experimental.toolDiscovery` to `true` in the JSON of an editable profile. Save the profile and select it for the conversation. The model can use `search_tools` to find up to eight names by substring in the tool name or description. It can use `describe_tool` with an exact name to get a description and a compact argument signature. These calls use the tools still visible in the selected profile from the latest request. Legacy and conversations with an MCP grant keep their usual catalogs.
+To try tool discovery, set `experimental.toolDiscovery` to `true` in the JSON of an editable profile. Save the profile and select it for the conversation. The model can use `search_tools` to find up to eight names by substring in the tool name or description. Search omits names over 160 bytes and limits its JSON result to 1024 bytes. It can use `describe_tool` with an exact name to get a description and a compact argument signature. These calls use the tools still visible in the selected profile from the latest request. Legacy and conversations with an MCP grant keep their usual catalogs.
 
 ### Connect an MCP client
 
