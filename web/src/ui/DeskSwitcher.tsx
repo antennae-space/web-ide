@@ -13,7 +13,7 @@ import { Icon } from './icons'
 import { draggedTab } from './EditorArea'
 import { shortcutOf } from '../keys/bindings'
 import { confirmModal, contextMenu, prompt } from './overlay'
-import { toast } from './toast'
+import { errorToast, toast } from './toast'
 import { t } from '../i18n'
 
 export function DeskSwitcher() {
@@ -49,7 +49,15 @@ export function DeskSwitcher() {
     if (!items.length) {
       if (!confirm(text)) return
     } else if (!(await confirmModal({ title: t('Remove the desk'), text: `${text}\n\n${t('These end with it:')}\n${items.map((i) => `• ${i}`).join('\n')}`, ok: t('Remove and end them'), danger: true }))) return
-    await Promise.all(ends.map((e) => e.end().catch(() => {})))
+    // A failed end reports its items and stops there: the desk stays visible with its consoles.
+    for (const e of ends) {
+      try {
+        await e.end()
+      } catch (err) {
+        errorToast(err)
+        return
+      }
+    }
     // Leave it first: its last changes must not write it back once removed.
     if (d.n === desk()) {
       await switchDesk(1)

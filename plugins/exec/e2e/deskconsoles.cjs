@@ -94,6 +94,45 @@ run(async ({ page }) => {
   assert(!(await page.$('.modal .confirm-text')), 'no list when nothing ends with the desk')
   assert((await consoleTabs(page)).sort().join() === 'One,Two', 'desk 1 keeps its consoles: ' + (await consoleTabs(page)))
 
+  // A close that fails keeps the desk visible and reports the item (#380). The closer is the test
+  // seam of the suite (window.__execCloseFail, a Set of titles) on its own inert terminals.
+  await page.evaluate(() => (window.__execCloseFail = new Set(['Fail'])))
+  await page.click('[data-testid=desk-add]')
+  await goDesk(page, 2)
+  await newTerminal(page, 'Ok')
+  await newTerminal(page, 'Fail')
+  await page.click('[data-testid=desk-2]', { button: 'right' })
+  await page.click('.ctx-menu >> text=Remove the desk')
+  await page.waitForSelector('.modal .confirm-text')
+  const failedText = await page.textContent('.modal .confirm-text')
+  assert(failedText.includes('Console “Ok”') && failedText.includes('Console “Fail”'), 'the confirmation lists both consoles: ' + failedText)
+  await page.click('[data-testid=confirm-ok]')
+  await page.waitForSelector('.toast-error:has-text("did not close: Fail")')
+  assert(await page.$('[data-testid=desk-2]'), 'the failed end keeps the desk in the bar')
+  const url1 = await page.evaluate(() => location.pathname)
+  assert(url1.endsWith('/desk/2'), 'the URL keeps /desk/2 after the failed end: ' + url1)
+  await page.screenshot({ path: OUT + '/deskconsoles-failed.png' })
+  // The retry: the already-closed Ok is skipped (no RPC, no failure), Fail closes, the desk goes.
+  await page.evaluate(() => (delete window.__execCloseFail))
+  await page.click('[data-testid=desk-2]', { button: 'right' })
+  await page.click('.ctx-menu >> text=Remove the desk')
+  await page.waitForSelector('.modal .confirm-text')
+  await page.click('[data-testid=confirm-ok]')
+  await page.waitForFunction(() => !document.querySelector('[data-testid=desk-2]'))
+
+  // An already-closed console alone: no report, the desk goes (the toast of the first attempt is
+  // gone before this check).
+  await page.waitForFunction(() => !document.querySelector('.toast-error'))
+  await page.click('[data-testid=desk-add]')
+  await goDesk(page, 2)
+  await newTerminal(page, 'Gone')
+  await page.click('.console-tabs .tab:has-text("Gone") .tab-close')
+  await page.waitForFunction(() => ![...document.querySelectorAll('.console-tabs .tab-title')].some((e) => e.textContent === 'Gone'))
+  await page.click('[data-testid=desk-2]', { button: 'right' })
+  await page.click('.ctx-menu >> text=Remove the desk')
+  await page.waitForFunction(() => !document.querySelector('[data-testid=desk-2]'))
+  assert(!(await page.$('.toast-error:has-text("did not close")')), 'closing an already-closed console reports nothing')
+
   // In the Explorer: a double click shows the console, one that ended is dimmed with its code.
   await showExplorer(page)
   await page.click('.console-tabs .tab:has-text("One")')

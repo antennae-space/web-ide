@@ -34,6 +34,7 @@
   "Edit the saved commands…": "Modifier les commandes enregistrées…",
   "Console “{title}”": "Console « {title} »",
   "Console “{title}” (ended)": "Console « {title} » (terminée)",
+  "{count} consoles did not close: {titles}": "{count} consoles ne se sont pas fermées : {titles}",
   "Terminals and tasks": "Terminaux et tâches",
   "code {code}": "code {code}"
 }
