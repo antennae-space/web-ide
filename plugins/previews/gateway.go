@@ -71,7 +71,7 @@ func (g *gatewayLinks) open(ctx context.Context, st preview.State, entry string)
 	if life.Err() != nil {
 		return st, i18n.New("The preview has closed.")
 	}
-	port, err := g.request(ctx, gateway, st.ID, http.MethodPut)
+	port, err := g.request(ctx, gateway, st.ID, http.MethodPut, st.AppPort)
 	if err != nil {
 		return st, err
 	}
@@ -85,16 +85,40 @@ func (g *gatewayLinks) open(ctx context.Context, st preview.State, entry string)
 	return st, nil
 }
 
-func (g *gatewayLinks) request(ctx context.Context, gateway, id, method string) (int, error) {
+func (g *gatewayLinks) request(ctx context.Context, gateway, id, method string, preferredPort int) (int, error) {
 	ctx, cancel := context.WithTimeout(ctx, linkTimeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, method, "http://"+gateway+peerPreviewPath+"link/"+id, nil)
+	endpoint := "http://" + gateway + peerPreviewPath + "link/" + id
+	if method == http.MethodPut && preferredPort > 0 && preferredPort <= 65535 {
+		endpoint += "?port=" + strconv.Itoa(preferredPort)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, endpoint, nil)
 	if err != nil {
 		return 0, err
 	}
-	resp, err := g.pod.Peers().Transport().RoundTrip(req)
-	if err != nil {
-		return 0, i18n.Errorf("Could not open the preview on the Gateway: %v", err)
+	transport := g.pod.Peers().Transport()
+	var resp *http.Response
+	for attempt := 0; ; attempt++ {
+		resp, err = transport.RoundTrip(req.Clone(ctx))
+		if err == nil {
+			break
+		}
+		if resp != nil && resp.Body != nil {
+			_ = resp.Body.Close()
+		}
+		if ctx.Err() != nil {
+			return 0, i18n.Errorf("Could not open the preview on the Gateway: %v", err)
+		}
+		// A peer can be advertised before its relay signaling route is ready. Retry a failed
+		// WebSocket dial briefly; PUT, PATCH and DELETE are safe to repeat for this link.
+		delay := time.Duration(1<<min(attempt, 3)) * 100 * time.Millisecond
+		timer := time.NewTimer(delay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return 0, i18n.Errorf("Could not open the preview on the Gateway: %v", err)
+		case <-timer.C:
+		}
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusNoContent && method != http.MethodPut {
@@ -118,7 +142,7 @@ func (g *gatewayLinks) maintain(life context.Context, gateway, id string) {
 			delete(g.outgoing, id)
 		}
 		g.mu.Unlock()
-		_, _ = g.request(context.Background(), gateway, id, http.MethodDelete)
+		_, _ = g.request(context.Background(), gateway, id, http.MethodDelete, 0)
 	}()
 
 	for {
@@ -132,7 +156,7 @@ func (g *gatewayLinks) maintain(life context.Context, gateway, id string) {
 			}
 			// Renewal only extends an existing lease. An open after a gateway restart
 			// creates a new listener and returns its new port.
-			_, _ = g.request(life, gateway, id, http.MethodPatch)
+			_, _ = g.request(life, gateway, id, http.MethodPatch, 0)
 		}
 	}
 }
@@ -199,7 +223,8 @@ func (g *gatewayLinks) control(w http.ResponseWriter, r *http.Request, key linkK
 	case http.MethodPut:
 		if link == nil {
 			var err error
-			link, err = g.listen(key)
+			preferredPort, _ := strconv.Atoi(r.URL.Query().Get("port"))
+			link, err = g.listen(key, preferredPort)
 			if err != nil {
 				w.WriteHeader(http.StatusServiceUnavailable)
 				return
@@ -221,8 +246,15 @@ func (g *gatewayLinks) control(w http.ResponseWriter, r *http.Request, key linkK
 }
 
 // listen runs under mu. Its base context also closes upgraded connections on removal.
-func (g *gatewayLinks) listen(key linkKey) (*gatewayListener, error) {
-	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+func (g *gatewayLinks) listen(key linkKey, preferredPort int) (*gatewayListener, error) {
+	var listener net.Listener
+	var err error
+	if preferredPort > 0 && preferredPort <= 65535 {
+		listener, err = net.Listen("tcp4", net.JoinHostPort("127.0.0.1", strconv.Itoa(preferredPort)))
+	}
+	if listener == nil {
+		listener, err = net.Listen("tcp4", "127.0.0.1:0")
+	}
 	if err != nil {
 		return nil, err
 	}

@@ -447,6 +447,11 @@ export function deskItems(id: string): MenuItem[] {
 }
 
 export function ConsoleTool() {
+  const previewFor = (id: string) => {
+    const service = api.use('previews')
+    const preview = service?.list().find((p) => p.console === id)
+    return preview && service ? { url: service.url(preview) } : null
+  }
   // A console that no longer exists (pod restarted) falls back to the first one, or to the new tab.
   const active = () => {
     const a = desk.get().active
@@ -573,7 +578,19 @@ export function ConsoleTool() {
         </Show>
         <For each={consoles()}>
           {(c) => (
-            <div class="term-slot" style={{ display: active() === c.id ? 'block' : 'none' }}>
+            <div class="term-slot" style={{ display: active() === c.id ? 'flex' : 'none' }}>
+              <Show when={previewFor(c.id)}>
+                {(preview) => (
+                  <div class="console-preview" data-testid="console-preview">
+                    <a class="mono ellipsis" href={preview().url} target="_blank" rel="noopener" aria-label={t('Open the preview')} title={preview().url} data-testid="console-preview-url">
+                      {preview().url}
+                    </a>
+                    <button class="btn small" onClick={() => void copyText(preview().url)} data-testid="console-preview-copy">
+                      {t('Copy URL')}
+                    </button>
+                  </div>
+                )}
+              </Show>
               <TermView id={c.id} focus={active() === c.id} />
             </div>
           )}

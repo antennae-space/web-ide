@@ -65,6 +65,7 @@ const get = (url) =>
 
 run(async ({ page, ctx }) => {
   page.on('dialog', (d) => d.accept())
+  await ctx.grantPermissions(['clipboard-read', 'clipboard-write'])
   await listen(fake)
   appPort = await freePort()
   try {
@@ -142,6 +143,16 @@ run(async ({ page, ctx }) => {
     const [tab4] = await Promise.all([ctx.waitForEvent('page'), page.click(`[data-testid=cmd-launcher] [data-testid=cmd-tile]:has-text("Saved app") [data-testid=cmd-tile-app]`)])
     await tab4.waitForFunction(() => document.body?.textContent.startsWith('saved app'), null, { timeout: 30000 })
     await page.waitForSelector('.console-tabs .tab.active:has-text("Saved app")', { timeout: 5000 })
+    await page.waitForSelector('[data-testid=console-preview-url]')
+    const consolePreview = page.locator('[data-testid=console-preview-url]')
+    const consoleURL = await consolePreview.getAttribute('href')
+    assert(consoleURL === tab4.url(), `the associated console shows the active preview URL: ${consoleURL} vs ${tab4.url()}`)
+    await page.click('[data-testid=console-preview-copy]')
+    const copiedURL = await page.evaluate(() => navigator.clipboard.readText())
+    assert(copiedURL === tab4.url(), `the console copies the active preview URL: ${copiedURL} vs ${tab4.url()}`)
+    await page.reload()
+    await page.waitForSelector('[data-testid=console-preview-url]')
+    assert((await page.locator('[data-testid=console-preview-url]').getAttribute('href')) === tab4.url(), 'the console restores its Gateway URL after reload')
     assert(true, 'the saved serve command opens as a preview, in its console')
 
     // share_preview without command: the saved serve command, already running.
