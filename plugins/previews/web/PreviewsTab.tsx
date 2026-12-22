@@ -25,7 +25,7 @@ export function PreviewsTab() {
                 void openPreview(p).catch(errorToast)
               }}
             >
-              {p.url}
+              {previewUrl(p)}
             </a>
             <span class="muted small mono ellipsis">
               {p.command} → :{p.port}

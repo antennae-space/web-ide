@@ -9,13 +9,29 @@ export type { Preview, PreviewSpec }
 
 const store = createRoot(() => {
   const [list, setList] = createSignal<Preview[]>([])
-  const refresh = () => api.rpc<Preview[]>('preview.list').then(setList, () => {})
-  return { list, setList, refresh, loaded: false }
+  const apply = (incoming: Preview[]) =>
+    setList((previous) =>
+      incoming.map((p) => {
+        const old = previous.find((x) => x.id === p.id)
+        return old?.gatewayUrl && !p.gatewayUrl ? { ...p, gatewayUrl: old.gatewayUrl } : p
+      }),
+    )
+  const refresh = async () => {
+    const incoming = await api.rpc<Preview[]>('preview.list').catch(() => null)
+    if (!incoming) return
+    // The Gateway URL belongs to this browser's entry pod, so it is not part of the shared
+    // preview list. Reopen saved previews to recover their current local Gateway URL.
+    const linked = await Promise.all(
+      incoming.map((p) => (p.commandId ? api.rpc<Preview>('preview.open', p).catch(() => p) : p)),
+    )
+    apply(linked)
+  }
+  return { list, apply, refresh, loaded: false }
 })
 
 /** Starts following the previews: the pod's list changes, and after a reconnection. */
 export function watchPreviews() {
-  api.on('preview.changed', (l: Preview[]) => store.setList(l ?? []))
+  api.on('preview.changed', (l: Preview[]) => store.apply(l ?? []))
   api.on('pod.reconnected', () => void store.refresh())
 }
 
@@ -43,7 +59,7 @@ export function previewUrl(p: Preview): string {
       url.hostname = host
       return url.href
     }
-    return p.url
+    return new URL(p.url).href
   }
   return `${location.origin}/__preview/${p.id}/`
 }
@@ -57,6 +73,7 @@ export async function openPreview(spec: PreviewSpec): Promise<Preview> {
   if (tab) tab.opener = null
   try {
     const p = await api.rpc<Preview>('preview.open', spec)
+    store.apply([...store.list().filter((x) => x.id !== p.id), p])
     const url = previewUrl(p)
     if (tab) tab.location.href = url
     else window.open(url, '_blank')
