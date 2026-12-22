@@ -41,8 +41,9 @@ type fakeModel struct {
 // contextNote is the note of the date and the active file the pod adds to a message of the
 // user (engine.Context).
 var contextNote = regexp.MustCompile(`(^|\n\n)\((Date|Active file in the editor): [^\n]*\)$`)
+var conversationTodoNote = regexp.MustCompile(`(?s)\n\nCurrent conversation Todo \(task data, independent of Kanban goals and earlier transcript\):\n.*$`)
 
-// dropNotes takes the note of the date and the active file out of the messages of a request.
+// dropNotes takes injected date, active-file and Todo context out of the user messages.
 func dropNotes(req map[string]any) {
 	msgs, _ := req["messages"].([]any)
 	for _, m := range msgs {
@@ -52,14 +53,32 @@ func dropNotes(req map[string]any) {
 		}
 		switch c := m["content"].(type) {
 		case string:
-			m["content"] = contextNote.ReplaceAllString(c, "")
+			m["content"] = dropFixtureContext(c)
 		case []any:
 			if n := len(c); n > 0 {
-				if p, ok := c[n-1].(map[string]any); ok && p["type"] == "text" && contextNote.MatchString(fmt.Sprint(p["text"])) {
-					m["content"] = c[:n-1]
+				if p, ok := c[n-1].(map[string]any); ok && p["type"] == "text" {
+					clean := dropFixtureContext(fmt.Sprint(p["text"]))
+					if clean == "" {
+						m["content"] = c[:n-1]
+					} else {
+						p["text"] = clean
+					}
 				}
 			}
 		}
+	}
+}
+
+func dropFixtureContext(s string) string {
+	s = conversationTodoNote.ReplaceAllString(s, "")
+	return contextNote.ReplaceAllString(s, "")
+}
+
+func TestDropNotesRemovesInjectedContext(t *testing.T) {
+	message := map[string]any{"role": "user", "content": "Deploy fixture\n\n(Date: Tuesday, December 22, 2026.)\n\nCurrent conversation Todo (task data, independent of Kanban goals and earlier transcript):\n{\"revision\":1,\"tasks\":[]}"}
+	dropNotes(map[string]any{"messages": []any{message}})
+	if got := message["content"]; got != "Deploy fixture" {
+		t.Fatalf("fixture prompt = %q, want original user text", got)
 	}
 }
 
