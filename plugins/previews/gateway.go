@@ -25,6 +25,7 @@ const (
 	peerPreviewPath = "/_peer/previews/"
 	linkLease       = 30 * time.Second
 	linkRenew       = 10 * time.Second
+	linkOpenTimeout = 30 * time.Second
 	linkTimeout     = 5 * time.Second
 )
 
@@ -86,7 +87,11 @@ func (g *gatewayLinks) open(ctx context.Context, st preview.State, entry string)
 }
 
 func (g *gatewayLinks) request(ctx context.Context, gateway, id, method string, preferredPort int) (int, error) {
-	ctx, cancel := context.WithTimeout(ctx, linkTimeout)
+	timeout := linkTimeout
+	if method == http.MethodPut {
+		timeout = linkOpenTimeout
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	endpoint := "http://" + gateway + peerPreviewPath + "link/" + id
 	if method == http.MethodPut && preferredPort > 0 && preferredPort <= 65535 {
