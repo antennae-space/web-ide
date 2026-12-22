@@ -1,8 +1,9 @@
 // Phone layout (375×812, touch): one row of bar (home, project, pod state, grid button); the
-// menus, the two icon rails and the desks float over the view while the grid button is pressed;
-// one view at a time, full screen: a tool shown from its icon or from the Tools menu, the editor
-// back when a file is opened or when the icon of the tool shown is tapped again; the line of the
-// caret stays visible when the keyboard shrinks the visible area; the page does not zoom.
+// menus, the open items, the two icon rails and the desks float over the view while the grid
+// button is pressed; one view at a time, full screen: a tool shown from its icon or from the
+// Tools menu, the editor back when a file is opened or when the icon of the tool shown is tapped
+// again; the line of the caret stays visible when the keyboard shrinks the visible area; the page
+// does not zoom.
 const fs = require('fs')
 const { run, openProject, assert, pinchRefused, phoneShow, phoneView, OUT, WS } = require('../common.cjs')
 
@@ -155,6 +156,21 @@ run(
     await page.touchscreen.tap(at.x, at.y)
     await page.waitForSelector('[data-testid=phone-overlays]', { state: 'detached' })
     assert(true, 'a tap on the scrim closes the mode')
+
+    // The open items: the same list as on the desktop, in the central area while the mode is open.
+    await phoneShow(page, 'explorer')
+    await page.waitForSelector('.tree-row:has-text("notes.txt")', { state: 'attached' })
+    await page.dblclick('.tree-row:has-text("notes.txt")')
+    await page.waitForSelector('.pane.active .tab.active .tab-title')
+    await openMode(page)
+    await page.waitForSelector('[data-testid=open-items]')
+    assert(await visible(page, '[data-testid=open-items]'), 'the open items show in the central area')
+    assert((await page.textContent('.open-items .open-group')) === 'Files', 'the group of the tab ' + (await page.textContent('.open-items .open-group')))
+    assert((await page.textContent('.open-item .tree-name')) === 'notes.txt', 'the item shows the open file')
+    await page.tap('.open-item')
+    assert(!(await overlays(page)), 'tapping an item closes the mode')
+    assert((await active(page)) === 'editor', 'the item selected brings the editor back')
+    assert((await page.textContent('.pane.active .tab.active .tab-title')) === 'notes.txt', 'its tab is active')
 
     // The menus open from the floating row and fit the screen.
     await openMode(page)

@@ -150,6 +150,10 @@ _Avoid_: context menu, kebab menu
 The 2×2 grid of the menu bar: it replaces the project block with the File, Edit… menus, and the compact bar comes back on its own. Not a setting. On a phone it sits at the right end of the bar and stays pressed while the menus mode is open — one tap there closes it (the home button becomes the gear while the mode is open).
 _Avoid_: hamburger menu, app launcher
 
+**Open items**
+Every tab open on the desk of the window, listed in one place: the files and the diffs, the Kanban views and tickets, the SQL consoles, the terminals, the docs, the tools. The desktop opens the list from the menu bar as a modal; on a phone, it shows in the central area while the menus mode is open. Selecting an item shows its tab, and *Close* closes it with the usual tab rules.
+_Avoid_: switcher (the recent-files popup), workspace
+
 **Console**
 A tab of the Console tool: a **terminal** (an interactive shell) or a **task** (one command running).
 
