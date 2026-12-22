@@ -655,6 +655,24 @@ button.sb-item:hover { background: var(--bg-3); color: var(--fg); }
 .pick-icon { width: 18px; text-align: center; color: var(--accent); font-family: var(--font-code); font-size: 12px; flex: none; }
 .pick-hint { margin-left: auto; }
 .pick-empty { padding: 10px; color: var(--fg-muted); }
+
+/* The open items of the workspace (ui/OpenItems.tsx): every tab of the desk, grouped by origin
+   and sorted by name. The desktop shows the list in a modal; on a phone it sits in the central
+   area of the menus mode, below the menus row and between the rails. The file rows are the shared
+   file row (#183): their icon and their red sign stay centred on the baseline of the row. */
+.open-items { display: flex; flex-direction: column; gap: 6px; }
+.open-group { margin: 0 0 2px; color: var(--fg-muted); font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; }
+.open-list { display: flex; flex-direction: column; gap: 2px; }
+.open-item { display: flex; align-items: baseline; gap: 8px; padding: 4px 6px; border-radius: 4px; cursor: pointer; white-space: nowrap; }
+.open-item:hover { background: var(--bg-hover); }
+.open-item .open-icon { display: inline-flex; align-self: center; justify-content: center; width: 16px; color: var(--accent); flex: none; }
+.open-item .open-name, .open-item .tree-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.open-item .tree-error-sign { align-self: center; }
+.open-dirty { color: var(--accent); font-size: 12px; flex: none; }
+.open-item .icon-btn { flex: none; margin-left: 4px; }
+/* The panel stays under the middle of the view: a tap on the visible scrim still closes the mode. */
+.phone-overlays .open-items { position: absolute; top: var(--phone-menus-h); left: 40px; right: 40px; max-height: 40%; overflow: auto; }
+
 .ctx-menu { position: fixed; z-index: 120; min-width: 200px; padding: 4px; background: var(--bg-3); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 8px 28px rgb(0 0 0 / 0.45); display: flex; flex-direction: column; }
 .ctx-item { display: flex; justify-content: space-between; gap: 24px; border: 0; background: transparent; padding: 5px 10px; border-radius: 4px; cursor: pointer; text-align: left; white-space: nowrap; }
 .ctx-item:is(:hover, :focus-visible):not(:disabled) { background-color: var(--bg-active); color: var(--fg); outline: none; }
@@ -832,11 +850,11 @@ button.sb-item:hover { background: var(--bg-3); color: var(--fg); }
 .menubar.phone { flex-direction: column; align-items: stretch; height: auto; padding: 0; gap: 0; }
 .menubar-row { display: flex; align-items: center; gap: 4px; height: 36px; padding: 0 6px; min-width: 0; }
 .menubar.phone .mb-project { margin: 0 4px; }
-/* The menus mode: the menus, the two rails of the computer layout and the desks float over the
-   view. They are anchored to the body of the view (.phone-body), not to the viewport: the menus
-   row starts exactly under the bar whatever the device (a safe area, a scrolled page), and the
-   desks bar follows the height left by the keyboard. The menus take the whole width, the rails
-   come under them. */
+/* The menus mode: the menus, the open items, the two rails of the computer layout and the desks
+   float over the view. They are anchored to the body of the view (.phone-body), not to the
+   viewport: the menus row starts exactly under the bar whatever the device (a safe area, a
+   scrolled page), and the desks bar follows the height left by the keyboard. The menus take the
+   whole width, the rails come under them. */
 .phone-overlays { position: absolute; inset: 0; z-index: 40; pointer-events: none; }
 .phone-overlays > * { pointer-events: auto; }
 /* The view under the mode, dimmed and in grey: the overlays read as a layer above it, not as a

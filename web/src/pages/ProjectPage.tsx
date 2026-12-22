@@ -50,6 +50,8 @@ import { loadShell, saveShell, shellOf, ShellPreview } from '../ui/ShellPreview'
 import { SearchEverywhereHost, searchEverywhere } from '../popups/SearchEverywhere'
 import { RecentFilesHost, recentFiles } from '../popups/RecentFiles'
 import { ClipboardHistoryHost, pasteFromHistory } from '../popups/ClipboardHistory'
+import { OpenItems } from '../ui/OpenItems'
+import { Modal } from '../ui/overlay'
 
 /** Tools of the four zones, the core's then those of the enabled plugins; their placement comes from state/zones. */
 export const toolPanels: Record<string, { label: string; icon: string; component: () => JSX.Element; badge?: () => number }> = createMutable({
@@ -268,6 +270,7 @@ const menuChecks: Record<string, () => boolean> = {
  * outside the bar, `Escape`, or a menu entry run).
  */
 const [menusShown, setMenusShown] = createSignal(false)
+const [openItemsShown, setOpenItemsShown] = createSignal(false)
 
 /** The bar and its phone counterpart (the floating menus): what belongs to the menus mode. */
 const inMenusBar = (at: Element | null | undefined) => at?.closest?.('.menubar, .phone-overlays')
@@ -442,6 +445,7 @@ function MenuBar() {
         <nav class="menus">{menuButtons()}</nav>
       </Show>
       <span class="grow" />
+      <button class="menu-btn" onClick={() => setOpenItemsShown(true)}>{t('Open items')}</button>
       {tail(false)}
     </header>
     </Show>
@@ -449,9 +453,10 @@ function MenuBar() {
 }
 
 /**
- * Phone, menus mode: the menus, the two rails and the desks float over the view. They are mounted
- * **inside** the body of the view (not in the bar, not on the viewport): they stay glued to it
- * whatever the device — a safe area, a scrolled page — instead of being placed by a computed top.
+ * Phone, menus mode: the menus, the open items, the two rails and the desks float over the view.
+ * They are mounted **inside** the body of the view (not in the bar, not on the viewport): they
+ * stay glued to it whatever the device — a safe area, a scrolled page — instead of being placed
+ * by a computed top.
  */
 function PhoneOverlays() {
   return (
@@ -465,6 +470,7 @@ function PhoneOverlays() {
         }}
       />
       <nav class="menus">{menuButtons()}</nav>
+      <OpenItems onSelect={() => setMenusShown(false)} />
       <Rail side="left" />
       <Rail side="right" />
       <div class="phone-desks">
@@ -922,6 +928,7 @@ export function ProjectPage(props: { id: string }) {
         <SearchEverywhereHost />
         <RecentFilesHost tools={switcherTools} onTool={toggleToolFocus} />
         <ClipboardHistoryHost />
+        <Show when={openItemsShown()}><Modal title={t('Open items')} onClose={() => setOpenItemsShown(false)}><OpenItems onSelect={() => setOpenItemsShown(false)} /></Modal></Show>
         <QuestionModal />
         <DiagramViewer />
         <Show when={phone()}>
@@ -931,7 +938,7 @@ export function ProjectPage(props: { id: string }) {
               <EditorArea statusBar />
             </main>
             <Show when={mobileView() !== 'editor' && zoneOf(session, mobileView())}>{(z) => <ZonePanel zone={z()} />}</Show>
-            {/* The mode: the menus, the two rails and the desks float over the view, glued to it. */}
+            {/* The mode: the menus, the open items, the two rails and the desks float over the view, glued to it. */}
             <Show when={menusShown()}>
               <PhoneOverlays />
             </Show>
