@@ -108,6 +108,39 @@ func TestGatewayRequestRetriesRelaySignal404(t *testing.T) {
 	}
 }
 
+type deadlineTransport struct {
+	deadlines map[string]time.Duration
+}
+
+func (t *deadlineTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	deadline, ok := req.Context().Deadline()
+	if !ok {
+		return nil, fmt.Errorf("request has no deadline")
+	}
+	t.deadlines[req.Method] = time.Until(deadline)
+	if req.Method == http.MethodPut {
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader("54321"))}, nil
+	}
+	return &http.Response{StatusCode: http.StatusNoContent, Body: http.NoBody}, nil
+}
+
+func TestGatewayRequestAllowsColdTunnelSetup(t *testing.T) {
+	tr := &deadlineTransport{deadlines: map[string]time.Duration{}}
+	g := newGatewayLinks(retryGatewayPod{peers: retryGatewayPeers{transport: tr}}, nil)
+	if _, err := g.request(context.Background(), "gateway", "0123456789abcdef0123456789abcdef", http.MethodPut, 5173); err != nil {
+		t.Fatal(err)
+	}
+	if got := tr.deadlines[http.MethodPut]; got < linkOpenTimeout-time.Second {
+		t.Fatalf("open deadline = %s, want at least %s", got, linkOpenTimeout-time.Second)
+	}
+	if _, err := g.request(context.Background(), "gateway", "0123456789abcdef0123456789abcdef", http.MethodPatch, 0); err != nil {
+		t.Fatal(err)
+	}
+	if got := tr.deadlines[http.MethodPatch]; got > linkTimeout || got < linkTimeout-time.Second {
+		t.Fatalf("renewal deadline = %s, want about %s", got, linkTimeout)
+	}
+}
+
 type routedGatewayPod struct {
 	plugins.Pod
 	own, gateway string
