@@ -98,7 +98,14 @@ run(async ({ page }) => {
     await page.keyboard.press('Shift+Tab')
     await page.waitForSelector('[data-testid=ai-mode].plan:has-text("fake-plan")')
     assert(true, 'Shift+Tab switches to Plan mode (dedicated model shown)')
-    assert(await page.$eval('.ai-composer-bar', (b) => b.firstElementChild.dataset.testid === 'ai-mode'), 'the mode button starts the composer bar')
+    assert(await page.$eval('.ai-composer-bar', (b) => b.firstElementChild.classList.contains('ai-mode-pill') && !!b.firstElementChild.querySelector('[data-testid=ai-mode]')), 'the pill container starts the composer bar')
+    const narrow = await page.$eval('.ai-composer', (c) => {
+      c.style.width = '400px'
+      const d = getComputedStyle(document.querySelector('.ai-mode-model')).display
+      c.style.width = ''
+      return d
+    })
+    assert(narrow === 'none', 'under 420 px the model suffix of the mode segment is hidden')
 
     await page.fill('.ai-composer .ed-content', 'Plan the renaming')
     await page.keyboard.press('Enter')

@@ -45,17 +45,69 @@ async function pillColors(page) {
       el.remove()
       return c
     }
-    return { manual: parse(cs.getPropertyValue('--warn')), safe: parse(cs.getPropertyValue('--ok')), yolo: parse(cs.getPropertyValue('--danger')) }
+    const mode = getComputedStyle(document.querySelector('.ai-composer-wrap')).getPropertyValue('--mode').trim()
+    return {
+      manual: parse(cs.getPropertyValue('--warn')), safe: parse(cs.getPropertyValue('--ok')), yolo: parse(cs.getPropertyValue('--danger')),
+      mode: parse(mode),
+      border: parse(`color-mix(in srgb, ${mode} 55%, var(--line))`),
+      hover: parse(`color-mix(in srgb, ${mode} 22%, transparent)`),
+    }
   })
+}
+
+/** The one pill: the mode segment and the permission segment share the container, the icons at the opposite ends. */
+async function checkPillShape(page) {
+  const shape = await page.evaluate(() => {
+    const mode = document.querySelector('[data-testid=ai-mode]')
+    const permission = document.querySelector('[data-testid=ai-permission]')
+    const container = mode.parentElement
+    const a = mode.getBoundingClientRect()
+    const b = permission.getBoundingClientRect()
+    const labelOf = (sel) => getComputedStyle(document.querySelector(sel)).display
+    const narrow = (w) => {
+      const composer = document.querySelector('.ai-composer')
+      composer.style.width = w
+      const model = mode.querySelector('.ai-mode-model')
+      const r = { model: model ? getComputedStyle(model).display : null, modeLabel: labelOf('.ai-mode-label'), permLabel: labelOf('.ai-permission-label') }
+      composer.style.width = ''
+      return r
+    }
+    return {
+      container: container.classList.contains('ai-mode-pill') && permission.parentElement === container,
+      gap: Math.round(b.left - a.right),
+      modeIconFirst: mode.firstElementChild.tagName.toLowerCase() === 'svg',
+      permissionIconLast: permission.lastElementChild.tagName.toLowerCase() === 'svg',
+      flex: getComputedStyle(container).flex,
+      maxWidth: getComputedStyle(mode).maxWidth,
+      minWidth: getComputedStyle(mode).minWidth,
+      at400: narrow('400px'),
+      at350: narrow('350px'),
+    }
+  })
+  assert(shape.container, 'the two segments share one pill container')
+  assert(shape.gap === 0, 'the segments touch: no gap between them')
+  assert(shape.modeIconFirst, 'the mode icon sits at the left end of the pill')
+  assert(shape.permissionIconLast, 'the permission icon sits at the right end of the pill')
+  assert(shape.flex === '0 0 auto', 'the container keeps flex: none: ' + shape.flex)
+  assert(shape.maxWidth === '200px' && shape.minWidth === '0px', 'the mode segment keeps the max-width 200px ellipsis: ' + shape.maxWidth + ' / ' + shape.minWidth)
+  assert((shape.at400.model === null || shape.at400.model === 'none') && shape.at400.modeLabel !== 'none', 'under 420 px the label is kept (the model suffix, when shown, is hidden)')
+  assert(shape.at350.modeLabel === 'none' && shape.at350.permLabel === 'none', 'under 360 px both labels are hidden')
 }
 
 const pillState = (pill) => pill.evaluate((e) => ['manual', 'safe', 'yolo'].find((s) => e.classList.contains(s)))
 
-/** The pill next to the mode button: its label, its color and its title per state, and its cycle. */
+/** The permission segment of the pill: its label, its color and its title per state, and its cycle. */
 async function checkPill(page) {
   const pill = page.locator('[data-testid=ai-permission]')
+  const mode = page.locator('[data-testid=ai-mode]')
+  await checkPillShape(page)
   assert((await pillState(pill)) === 'safe', 'the pill shows Safe on a new conversation (the default)')
   const colors = await pillColors(page)
+  assert((await mode.evaluate((e) => getComputedStyle(e).color)) === colors.mode, 'the mode segment takes the mode color')
+  assert((await mode.evaluate((e) => getComputedStyle(e.parentElement).borderColor)) === colors.border, 'the container border takes the mode color')
+  assert((await pill.evaluate((e) => getComputedStyle(e).borderLeftColor)) === colors.border, 'the divider between the segments takes the mode color')
+  await mode.hover()
+  assert((await mode.evaluate((e) => getComputedStyle(e).backgroundColor)) === colors.hover, 'the mode segment keeps its hover tint')
   const titles = {}
   const label = { manual: 'Manual', safe: 'Safe', yolo: 'Yolo' }
   for (const want of ['safe', 'yolo', 'manual']) {

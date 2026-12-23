@@ -313,7 +313,8 @@
 .ai-edit-bar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .ai-mention.file { cursor: pointer; }
 
-/* Plan / Build */
+/* Plan / Build: one pill, the mode segment and the permission segment, the icons at the ends */
+.ai-mode-pill { display: inline-flex; align-items: center; height: 28px; flex: none; margin-right: 4px; border: 1px solid color-mix(in srgb, var(--mode) 55%, var(--line)); border-radius: 999px; }
 .ai-mode { display: inline-flex; align-items: center; gap: 5px; height: 28px; max-width: 200px; padding: 0 9px; margin-right: 4px; border: 1px solid var(--line); border-radius: 999px; background: none; color: var(--fg-muted); cursor: pointer; font-size: 12px; min-width: 0; }
 .ai-mode:hover { background: color-mix(in srgb, var(--mode) 22%, transparent); }
 .ai-mode { color: var(--mode); border-color: color-mix(in srgb, var(--mode) 55%, var(--line)); background: color-mix(in srgb, var(--mode) 12%, transparent); }
@@ -324,6 +325,9 @@
 .ai-permission.manual { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 55%, var(--line)); background: color-mix(in srgb, var(--warn) 12%, transparent); }
 .ai-permission.safe { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 55%, var(--line)); background: color-mix(in srgb, var(--ok) 12%, transparent); }
 .ai-permission.yolo { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 55%, var(--line)); background: color-mix(in srgb, var(--danger) 12%, transparent); }
+/* Segments of the pill: no own border nor margin, the divider takes the mode color */
+.ai-mode-pill .ai-mode, .ai-mode-pill .ai-permission { height: 100%; margin-right: 0; border: 0; border-radius: 999px; }
+.ai-mode-pill .ai-permission { border-left: 1px solid color-mix(in srgb, var(--mode) 55%, var(--line)); }
 .ai-decision { font-size: 11px; background: color-mix(in srgb, var(--ok) 18%, transparent); color: var(--ok); }
 .ai-plan-badge { background: color-mix(in srgb, var(--info) 18%, transparent); color: var(--info); margin-left: 4px; }
 .ai-briefing-badge { background: color-mix(in srgb, var(--warn) 18%, transparent); color: var(--warn); margin-left: 4px; }
