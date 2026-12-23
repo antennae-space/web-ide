@@ -273,6 +273,7 @@ run(async ({ page }) => {
   // assistant (its color), the model as its model button, the effort behind the options.
   const mode = '[data-testid=agent-composer] [data-testid=agent-config-mode]'
   assert((await page.textContent(mode)).trim() === 'Manual', 'the mode button shows the mode')
+  assert(await page.$eval(mode, (e) => !e.parentElement.classList.contains('ai-mode-pill') && getComputedStyle(e).borderWidth === '1px' && getComputedStyle(e).borderRadius === '999px' && getComputedStyle(e).marginRight === '4px'), 'the standalone mode pill keeps its border, radius and margin')
   assert(await page.$('[data-testid=agent-composer].mode-manual'), 'manual mode: its color')
   await page.click(mode)
   await page.click('[data-testid=agent-config-mode-list] [data-value=bypass]')

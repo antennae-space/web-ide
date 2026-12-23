@@ -487,7 +487,7 @@ run(async ({ page, browser }) => {
     await page.keyboard.press('Shift+Tab')
     await kp.waitForSelector('[data-testid=ai-mode].briefing:has-text("Briefing")')
     assert(true, 'Shift+Tab twice from Build: Briefing mode')
-    // The permission pill next to the mode button: Manual yellow, Safe green, Yolo red, a click cycles.
+    // The permission segment of the pill: Manual yellow, Safe green, Yolo red, a click cycles.
     const pillSel = '[data-testid=ai-permission]'
     const pillState = async () => await kp.$eval(pillSel, (e) => ['manual', 'safe', 'yolo'].find((s) => e.classList.contains(s)))
     const pillColors = await page.evaluate(() => {
@@ -502,7 +502,26 @@ run(async ({ page, browser }) => {
       }
       return { manual: parse(cs.getPropertyValue('--warn')), safe: parse(cs.getPropertyValue('--ok')), yolo: parse(cs.getPropertyValue('--danger')) }
     })
-    assert((await pillState()) === 'safe', 'the pill shows Safe next to the mode button (the default)')
+    const shape = await kp.$eval('[data-testid=ai-mode]', (mode) => {
+      const parse = (v) => {
+        const el = document.createElement('span')
+        el.style.color = v
+        document.body.appendChild(el)
+        const c = getComputedStyle(el).color
+        el.remove()
+        return c
+      }
+      const permission = document.querySelector('[data-testid=ai-permission]')
+      const token = getComputedStyle(document.querySelector('.ai-composer-wrap')).getPropertyValue('--mode').trim()
+      return {
+        container: mode.parentElement.classList.contains('ai-mode-pill') && permission.parentElement === mode.parentElement,
+        border: getComputedStyle(mode.parentElement).borderColor,
+        expected: parse(`color-mix(in srgb, ${token} 55%, var(--line))`),
+      }
+    })
+    assert(shape.container, 'the mode and the permission segments share one pill container')
+    assert(shape.border === shape.expected, 'the container border takes the mode color: ' + shape.border)
+    assert((await pillState()) === 'safe', 'the pill shows Safe on the permission segment (the default)')
     const pillTitles = {}
     const pillLabel = { manual: 'Manual', safe: 'Safe', yolo: 'Yolo' }
     for (const want of ['yolo', 'manual', 'safe']) {

@@ -556,7 +556,7 @@ export function Composer(props: {
         </Show>
       }
       barStart={
-        <>
+        <div class="ai-mode-pill">
           <button
             class="ai-mode"
             classList={{ plan: currentMode() === 'plan', briefing: currentMode() === 'briefing', orchestrator: currentMode() === 'orchestrator' }}
@@ -577,10 +577,10 @@ export function Composer(props: {
             onClick={() => setPermissionMode(nextPermissionMode())}
             data-testid="ai-permission"
           >
-            <Icon name={permissionIcons[currentPermissionMode()]} size={13} />
             <span class="ai-permission-label">{permissionLabels[currentPermissionMode()]()}</span>
+            <Icon name={permissionIcons[currentPermissionMode()]} size={13} />
           </button>
-        </>
+        </div>
       }
       barTools={<Options />}
       barEnd={
