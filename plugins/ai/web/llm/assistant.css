@@ -318,6 +318,13 @@
 .ai-mode:hover { background: color-mix(in srgb, var(--mode) 22%, transparent); }
 .ai-mode { color: var(--mode); border-color: color-mix(in srgb, var(--mode) 55%, var(--line)); background: color-mix(in srgb, var(--mode) 12%, transparent); }
 .ai-mode-model { color: var(--fg-muted); }
+
+/* Permission mode: what the assistant may do without asking (Manual yellow, Safe green, Yolo red) */
+.ai-permission { display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 9px; margin-right: 4px; border: 1px solid var(--line); border-radius: 999px; background: none; color: var(--fg-muted); cursor: pointer; font-size: 12px; flex: none; }
+.ai-permission.manual { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 55%, var(--line)); background: color-mix(in srgb, var(--warn) 12%, transparent); }
+.ai-permission.safe { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 55%, var(--line)); background: color-mix(in srgb, var(--ok) 12%, transparent); }
+.ai-permission.yolo { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 55%, var(--line)); background: color-mix(in srgb, var(--danger) 12%, transparent); }
+.ai-decision { font-size: 11px; background: color-mix(in srgb, var(--ok) 18%, transparent); color: var(--ok); }
 .ai-plan-badge { background: color-mix(in srgb, var(--info) 18%, transparent); color: var(--info); margin-left: 4px; }
 .ai-briefing-badge { background: color-mix(in srgb, var(--warn) 18%, transparent); color: var(--warn); margin-left: 4px; }
 .ai-plan { border: 1px solid color-mix(in srgb, var(--info) 50%, var(--line)); border-radius: 12px; background: var(--bg-2); padding: 10px 14px; display: flex; flex-direction: column; gap: 8px; }
@@ -338,8 +345,8 @@ pre.ai-approval-cmd { max-height: 240px; overflow: auto; white-space: pre-wrap; 
   .ai-pill { max-width: 130px; }
 }
 @container (max-width: 360px) {
-  .ai-mode-label { display: none; }
-  .ai-mode { padding: 0 7px; }
+  .ai-mode-label, .ai-permission-label { display: none; }
+  .ai-mode, .ai-permission { padding: 0 7px; }
 }
 
 /* bar of the conversation: time, ticket, shells, parent, children, then the role on the right */

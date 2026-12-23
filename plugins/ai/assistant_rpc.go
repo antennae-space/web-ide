@@ -309,18 +309,19 @@ func (s *A) registerAssistant() {
 	// assistant.send: a message of the user (queued while the conversation runs).
 	s.handle("assistant.send", withChat(func(ctx context.Context, c *Client, cc chatCtx, p json.RawMessage) (any, error) {
 		a, err := bind[struct {
-			ID          string             `json:"id"`
-			Text        string             `json:"text"`
-			Parts       json.RawMessage    `json:"parts"`
-			Attachments json.RawMessage    `json:"attachments"`
-			Display     string             `json:"display"`
-			Server      string             `json:"server"`
-			Model       string             `json:"model"`
-			Mode        string             `json:"mode"`
-			Options     *assistant.Options `json:"options"`
-			Harness     string             `json:"harness"`
-			Ticket      *engine.TicketLink `json:"ticket"`
-			Title       string             `json:"title"`
+			ID             string             `json:"id"`
+			Text           string             `json:"text"`
+			Parts          json.RawMessage    `json:"parts"`
+			Attachments    json.RawMessage    `json:"attachments"`
+			Display        string             `json:"display"`
+			Server         string             `json:"server"`
+			Model          string             `json:"model"`
+			Mode           string             `json:"mode"`
+			PermissionMode string             `json:"permissionMode"`
+			Options        *assistant.Options `json:"options"`
+			Harness        string             `json:"harness"`
+			Ticket         *engine.TicketLink `json:"ticket"`
+			Title          string             `json:"title"`
 			// Project: where the tools work (a worktree of the project of the window).
 			Project string `json:"project"`
 			// From: the conversation restarts from this message (an edited message).
@@ -380,6 +381,9 @@ func (s *A) registerAssistant() {
 		revive(chat)
 		if a.Mode != "" {
 			chat.Mode = a.Mode
+		}
+		if a.PermissionMode == engine.PermissionManual || a.PermissionMode == engine.PermissionSafe || a.PermissionMode == engine.PermissionYolo {
+			chat.PermissionMode = a.PermissionMode
 		}
 		if a.Ticket != nil && chat.Ticket == nil {
 			chat.Ticket = a.Ticket
@@ -724,14 +728,15 @@ func (s *A) registerAssistant() {
 		}()
 		return nil, s.compact(r, true, a.Instructions)
 	}))
-	// assistant.set: the mode, options, harness or ticket of a conversation.
+	// assistant.set: the mode, permission mode, options, harness or ticket of a conversation.
 	s.handle("assistant.set", withChat(func(ctx context.Context, c *Client, cc chatCtx, p json.RawMessage) (any, error) {
 		a, err := bind[struct {
-			ID      string             `json:"id"`
-			Mode    string             `json:"mode"`
-			Options *assistant.Options `json:"options"`
-			Ticket  *engine.TicketLink `json:"ticket"`
-			Harness *string            `json:"harness"`
+			ID             string             `json:"id"`
+			Mode           string             `json:"mode"`
+			PermissionMode string             `json:"permissionMode"`
+			Options        *assistant.Options `json:"options"`
+			Ticket         *engine.TicketLink `json:"ticket"`
+			Harness        *string            `json:"harness"`
 		}](p)
 		if err != nil {
 			return nil, err
@@ -748,6 +753,9 @@ func (s *A) registerAssistant() {
 			}
 			if a.Mode != "" {
 				chat.Mode = a.Mode
+			}
+			if a.PermissionMode == engine.PermissionManual || a.PermissionMode == engine.PermissionSafe || a.PermissionMode == engine.PermissionYolo {
+				chat.PermissionMode = a.PermissionMode
 			}
 			if a.Options != nil {
 				chat.Options = a.Options

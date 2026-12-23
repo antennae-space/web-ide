@@ -23,12 +23,14 @@ type ToolResult struct {
 	Exit    *int
 	Summary json.RawMessage
 	Status  string
-	Diff    []DiffLine
-	Page    *Page
-	Preview *Preview
-	Child   string
-	Card    *ActionCard
-	Opened  string
+	// Decision: how the call was authorized ("auto": the permission mode, see Message).
+	Decision string
+	Diff     []DiffLine
+	Page     *Page
+	Preview  *Preview
+	Child    string
+	Card     *ActionCard
+	Opened   string
 }
 
 // OK is a result whose summary is translated by the page.

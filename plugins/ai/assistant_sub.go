@@ -192,7 +192,7 @@ func (s *A) spawnAgent(r *assistantRun, a assistant.Args) (assistant.ToolResult,
 		return assistant.ToolResult{}, failf("%d sub-agents are running already: wait for a report, or stop one (agent_stop)", running)
 	}
 	files := engine.ArgStrings(a["files"])
-	c := &engine.Chat{ID: assistant.NewID(), Title: title, Server: server, Model: model, Mode: mode, Options: opts, Ticket: ticket, Parent: r.id,
+	c := &engine.Chat{ID: assistant.NewID(), Title: title, Server: server, Model: model, Mode: mode, PermissionMode: parent.PermissionMode, Options: opts, Ticket: ticket, Parent: r.id,
 		Agent: &engine.SubAgent{Task: task, Files: files, Status: engine.AgentRunning, Depth: depth, Orchestrated: orchestrated}}
 	c.AddUser(&engine.Message{Role: "user", Kind: "agent_task", Content: assistant.String(engine.TaskText(task, files))})
 	r.mu.Lock()

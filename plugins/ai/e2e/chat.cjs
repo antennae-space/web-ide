@@ -129,10 +129,10 @@ run(async ({ page, ctx }) => {
     const barX = await page.$$eval('[data-testid=ai-topbar] > *', (e) => e.map((x) => x.getBoundingClientRect().left))
     assert(barX.every((x, i) => i === 0 || x > barX[i - 1]), 'bar order, left to right: ' + JSON.stringify(barX))
 
-    // The message box: Mode, Dictate, Attach, Options; a Markdown editor where Enter adds a
+    // The message box: Mode, Permission mode, Dictate, Attach, Options; a Markdown editor where Enter adds a
     // line and continues the lists, @paths stand out, Ctrl+S sends.
-    const xs = await page.evaluate(() => ['[data-testid=ai-mode]', '.ai-mic', '[data-testid=ai-attach]', '[data-testid=ai-options]'].map((s) => document.querySelector('.ai-composer-bar ' + s).getBoundingClientRect().left))
-    assert(xs.every((x, i) => i === 0 || x > xs[i - 1]), 'bar order: Mode, Dictate, Attach, Options')
+    const xs = await page.evaluate(() => ['[data-testid=ai-mode]', '[data-testid=ai-permission]', '.ai-mic', '[data-testid=ai-attach]', '[data-testid=ai-options]'].map((s) => document.querySelector('.ai-composer-bar ' + s).getBoundingClientRect().left))
+    assert(xs.every((x, i) => i === 0 || x > xs[i - 1]), 'bar order: Mode, Permission, Dictate, Attach, Options')
     assert((await page.textContent('.ai-editor .ed-hint')) === 'Message…', 'short placeholder')
     // The LED strip takes the color of each mode (a click on the mode button cycles through the four).
     const leds = []

@@ -898,5 +898,13 @@
   "ticket #%d must be To do or In progress": "le ticket #%d doit être À faire ou En cours",
   "ticket #%d has no worktree: call kanban_start first": "le ticket #%d n’a pas de worktree : appelle kanban_start d’abord",
   "conversation %s of ticket #%d is running": "la conversation %s du ticket #%d est en cours",
-  "unknown model server %q": "serveur de modèles inconnu : %q"
+  "unknown model server %q": "serveur de modèles inconnu : %q",
+  "Manual": "Manuel",
+  "Safe": "Safe",
+  "Yolo": "Yolo",
+  "auto": "auto",
+  "Permission mode Manual: asks before every action with an effect; reads stay free": "Mode de permission Manuel : demande avant chaque action avec un effet ; les lectures restent libres",
+  "Permission mode Safe: the free zone and the taint rules of today (the default)": "Mode de permission Safe : les règles d’aujourd’hui, la zone libre et la tache (par défaut)",
+  "Permission mode Yolo: runs without asking, apart from the secret class": "Mode de permission Yolo : exécute sans demander, sauf la classe de secrets",
+  "Accepted by the permission mode without asking": "Accepté par le mode de permission sans demander"
 }

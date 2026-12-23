@@ -28,8 +28,9 @@ import {
   type Attachment,
   type Effort,
   type Model,
+  type PermissionMode,
 } from './state'
-import { compactNow, currentMode, nextMode, send, setMode, stop, unqueue } from './assistant'
+import { compactNow, currentMode, currentPermissionMode, nextMode, nextPermissionMode, send, setMode, setPermissionMode, stop, unqueue } from './assistant'
 import type { Prepared } from './attachments'
 import type { Picture } from './doodle/background'
 import { aliasItems } from './aliases'
@@ -46,6 +47,15 @@ const modeTitles = {
   build: () => t('Build mode: acts on the project (Shift+Tab for Orchestrator)'),
   plan: () => t('Plan mode: explores and proposes a plan, without changing files (Shift+Tab for Build)'),
   briefing: () => t('Briefing mode: questions you to clarify an idea and writes it in kanban tickets, without changing files (Shift+Tab for Plan)'),
+}
+
+// Permission mode: what the assistant may do without asking (a click cycles Manual → Safe → Yolo).
+const permissionIcons: Record<PermissionMode, string> = { manual: 'lock', safe: 'check', yolo: 'sparkle' }
+const permissionLabels: Record<PermissionMode, () => string> = { manual: () => t('Manual'), safe: () => t('Safe'), yolo: () => t('Yolo') }
+const permissionTitles: Record<PermissionMode, () => string> = {
+  manual: () => t('Permission mode Manual: asks before every action with an effect; reads stay free'),
+  safe: () => t('Permission mode Safe: the free zone and the taint rules of today (the default)'),
+  yolo: () => t('Permission mode Yolo: runs without asking, apart from the secret class'),
 }
 
 // The draft of the Assistant: one per project (its home), shared by the panel and the doodle modal.
@@ -546,19 +556,31 @@ export function Composer(props: {
         </Show>
       }
       barStart={
-        <button
-          class="ai-mode"
-          classList={{ plan: currentMode() === 'plan', briefing: currentMode() === 'briefing', orchestrator: currentMode() === 'orchestrator' }}
-          title={modeTitles[currentMode()]()}
-          onClick={() => setMode(nextMode())}
-          data-testid="ai-mode"
-        >
-          <Icon name={modeIcons[currentMode()]} size={13} />
-          <span class="ai-mode-label">{modeLabels[currentMode()]()}</span>
-          <Show when={currentMode() === 'plan' && prefs.planServer && prefs.planModel}>
-            <span class="ai-mode-model ellipsis">· {prefs.planModel}</span>
-          </Show>
-        </button>
+        <>
+          <button
+            class="ai-mode"
+            classList={{ plan: currentMode() === 'plan', briefing: currentMode() === 'briefing', orchestrator: currentMode() === 'orchestrator' }}
+            title={modeTitles[currentMode()]()}
+            onClick={() => setMode(nextMode())}
+            data-testid="ai-mode"
+          >
+            <Icon name={modeIcons[currentMode()]} size={13} />
+            <span class="ai-mode-label">{modeLabels[currentMode()]()}</span>
+            <Show when={currentMode() === 'plan' && prefs.planServer && prefs.planModel}>
+              <span class="ai-mode-model ellipsis">· {prefs.planModel}</span>
+            </Show>
+          </button>
+          <button
+            class="ai-permission"
+            classList={{ manual: currentPermissionMode() === 'manual', safe: currentPermissionMode() === 'safe', yolo: currentPermissionMode() === 'yolo' }}
+            title={permissionTitles[currentPermissionMode()]()}
+            onClick={() => setPermissionMode(nextPermissionMode())}
+            data-testid="ai-permission"
+          >
+            <Icon name={permissionIcons[currentPermissionMode()]} size={13} />
+            <span class="ai-permission-label">{permissionLabels[currentPermissionMode()]()}</span>
+          </button>
+        </>
       }
       barTools={<Options />}
       barEnd={

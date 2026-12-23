@@ -18,6 +18,18 @@ const (
 	Briefing = "briefing"
 )
 
+// Permission mode of a conversation: what the assistant may do without asking.
+// Manual asks for every action with an effect; Safe keeps the free zone and the taint
+// (the default); Yolo accepts automatically, apart from the secret class.
+const (
+	PermissionManual = "manual"
+	PermissionSafe   = "safe"
+	PermissionYolo   = "yolo"
+)
+
+// Decision of a tool call: "auto" when the permission mode accepted it without a card.
+const DecisionAuto = "auto"
+
 // Chat is a conversation as the page and the base store it (web/src/llm/state.ts).
 type Chat struct {
 	ID       string     `json:"id"`
@@ -40,6 +52,9 @@ type Chat struct {
 	MCPDevelopment bool        `json:"mcpDevelopment,omitempty"`
 	Delegation     *Delegation `json:"delegation,omitempty"`
 	Mode           string      `json:"mode,omitempty"`
+	// PermissionMode: what the assistant may do without asking (Manual, Safe, Yolo);
+	// saved with the conversation, restored on reload and on a keeper resume.
+	PermissionMode string      `json:"permissionMode,omitempty"`
 	Ticket         *TicketLink `json:"ticket,omitempty"`
 	// Options of the user for this conversation, sent with each message.
 	Options *assistant.Options `json:"options,omitempty"`
@@ -185,6 +200,9 @@ type Message struct {
 	Error       string          `json:"error,omitempty"`
 	// Status of a tool result: ok, error, denied.
 	Status string `json:"status,omitempty"`
+	// Decision: how a tool call was authorized, "auto" when the permission mode accepted
+	// it without a card (shown as a badge on the tool row).
+	Decision string `json:"decision,omitempty"`
 	// Summary shown folded: a text, or a Text to translate in the page.
 	Summary json.RawMessage      `json:"summary,omitempty"`
 	Diff    []assistant.DiffLine `json:"diff,omitempty"`
@@ -264,6 +282,7 @@ type ToolCall struct {
 
 // Approval is an action waiting for the user: a file change (with its diff), a command, or a
 // tool of a plugin or of the kanban (Tool, its arguments in Command).
+// Free and Secret are the facts the permission mode reads (not sent to the page).
 type Approval struct {
 	ID      string               `json:"id"`
 	Call    ToolCall             `json:"call"`
@@ -275,4 +294,9 @@ type Approval struct {
 	Tool    string               `json:"tool,omitempty"`
 	// Tainted: asked because web content is in the conversation.
 	Tainted bool `json:"tainted,omitempty"`
+	// Free: the action stays in the free zone of the Safe mode (a command outside it, or an
+	// edit out of the project and the scratch folder, sets it false).
+	Free bool `json:"-"`
+	// Secret: the call reads a secret path, which asks in every permission mode.
+	Secret bool `json:"-"`
 }
