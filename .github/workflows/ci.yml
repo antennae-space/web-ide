@@ -80,7 +80,11 @@ jobs:
       - name: Install gopls and Chromium
         run: |
           [ -x ~/go/bin/gopls ] || go install golang.org/x/tools/gopls@latest
-          cd e2e && npm ci && npx playwright-core install --with-deps chromium
+          cd e2e && npm ci && npx playwright-core install --with-deps chromium && npx playwright install --with-deps chromium
+      - name: Show the Playwright MCP pin
+        run: cd e2e && npm ls @playwright/mcp
+      - name: Playwright MCP integration test
+        run: PLAYWRIGHT_MCP_INTEGRATION=1 go test ./plugins/ai/ -run TestPlaywrightOfficialIntegration -count=1 -timeout 300s
       - name: Browser tests
         run: PATH="$HOME/go/bin:$PATH" E2E_OUT="$RUNNER_TEMP/e2e" ./e2e/run.sh -j 2 --shard ${{ matrix.shard }}/6
       - name: Keep the failure screenshot

@@ -3,6 +3,10 @@ package ai
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -31,7 +35,7 @@ while IFS= read -r line; do
     *'"method":"tools/call"'*)
       case "$line" in
         *browser_navigate*)
-          printf '{"jsonrpc":"2.0","id":"%s","result":{"content":[{"type":"text","text":"### Ran Playwright code\\n- Page URL: http://127.0.0.1:8091/\\n- Page snapshot:\\n- heading \\"Fixture\\" [ref=e1]"}]}}\n' "$id" ;;
+          printf '{"jsonrpc":"2.0","id":"%s","result":{"content":[{"type":"text","text":"### Ran Playwright code\\n- Page URL: http://127.0.0.1/\\n- Page snapshot:\\n- heading \\"Fixture\\" [ref=e1]"}]}}\n' "$id" ;;
         *browser_snapshot*)
           printf '{"jsonrpc":"2.0","id":"%s","result":{"content":[{"type":"text","text":"- Page snapshot:\\n- button \\"Greet\\" [ref=e12]"}]}}\n' "$id" ;;
         *)
@@ -66,8 +70,8 @@ func enableBrowserMCP(t *testing.T, s *A) {
 
 func TestPlaywrightArgs(t *testing.T) {
 	got := playwrightArgs([]string{"http://localhost", "http://127.0.0.1:8091"}, "/tmp/playwright-mcp")
-	want := []string{"npx", "-y", "@playwright/mcp@0.0.79",
-		"--isolated", "--headless", "--caps", "testing",
+	want := []string{"npx", "-y", "@playwright/mcp@0.0.87",
+		"--isolated", "--headless", "--browser", "chromium", "--caps", "testing",
 		"--test-id-attribute", "data-testid", "--output-dir", "/tmp/playwright-mcp",
 		"--allowed-origins", "http://localhost;http://127.0.0.1:8091"}
 	if strings.Join(got, " ") != strings.Join(want, " ") {
@@ -104,11 +108,11 @@ func TestPlaywrightNormalize(t *testing.T) {
 	var wire struct {
 		Type     string `json:"type"`
 		Function struct {
-			Name       string   `json:"name"`
+			Name       string `json:"name"`
 			Parameters struct {
-				Type     string           `json:"type"`
-				Required []string         `json:"required"`
-				Props    map[string]any   `json:"properties"`
+				Type     string         `json:"type"`
+				Required []string       `json:"required"`
+				Props    map[string]any `json:"properties"`
 			} `json:"parameters"`
 		} `json:"function"`
 	}
@@ -132,6 +136,12 @@ func TestPlaywrightOriginAllowlist(t *testing.T) {
 	if !playwrightOriginAllowed("http://127.0.0.1:8091/app", allow) {
 		t.Fatal("allowed origin refused")
 	}
+	if !playwrightOriginAllowed("http://localhost/", allow) {
+		t.Fatal("built-in origin without a port refused")
+	}
+	if playwrightOriginAllowed("http://127.0.0.1:9999/app", allow) {
+		t.Fatal("origin with an unlisted port accepted")
+	}
 	if playwrightOriginAllowed("http://example.com/", allow) {
 		t.Fatal("out-of-scope origin accepted")
 	}
@@ -144,11 +154,14 @@ func TestPlaywrightOriginAllowlist(t *testing.T) {
 	if !playwrightLocalOrigin("http://[::1]:3000") {
 		t.Fatal("loopback IPv6 refused")
 	}
+	if !playwrightLocalOrigin("http://[::1]") {
+		t.Fatal("built-in IPv6 origin without a port refused")
+	}
 }
 
 func TestPlaywrightNavigateAndPathCheck(t *testing.T) {
 	root := "/home/john/project"
-	if err := playwrightNavigateCheck("browser_navigate", assistant.Args{"url": json.RawMessage(`"http://localhost:8091"`)}, []string{"http://localhost"}, root); err != nil {
+	if err := playwrightNavigateCheck("browser_navigate", assistant.Args{"url": json.RawMessage(`"http://localhost:8091"`)}, []string{"http://localhost:8091"}, root); err != nil {
 		t.Fatalf("allowed navigation: %v", err)
 	}
 	err := playwrightNavigateCheck("browser_navigate", assistant.Args{"url": json.RawMessage(`"http://evil.example"`)}, []string{"http://localhost"}, root)
@@ -275,6 +288,7 @@ func TestPlaywrightEntryUnavailable(t *testing.T) {
 	dir := t.TempDir()
 	s, project := newTestA(t, dir)
 	rt := playwrightRuntime(t, dir)
+	withPlaywrightFake(t)
 	pod := s.pod.(*fakePod)
 	pod.setRuntime(project, rt)
 	enableBrowserMCP(t, s)
@@ -340,7 +354,7 @@ func TestPlaywrightCallAndStop(t *testing.T) {
 	if entry.plugin.ReadOnly {
 		t.Fatal("browser_navigate marked ReadOnly")
 	}
-	res, err = entry.plugin.Run(context.Background(), rt, json.RawMessage(`{"url":"http://127.0.0.1:8091"}`), "en", assistant.Options{})
+	res, err = entry.plugin.Run(context.Background(), rt, json.RawMessage(`{"url":"http://127.0.0.1/"}`), "en", assistant.Options{})
 	if err != nil || !strings.Contains(res.Content, "Page snapshot") {
 		t.Fatalf("navigate result: %+v, %v", res, err)
 	}
@@ -357,7 +371,7 @@ func TestPlaywrightCallAndStop(t *testing.T) {
 	if n != 0 {
 		t.Fatal("tools kept after Stop")
 	}
-	if _, err := p.request(context.Background(), "tools/list", nil); err == nil {
+	if _, err := p.request(context.Background(), "tools/list", map[string]any{}); err == nil {
 		t.Fatal("request answered after Stop")
 	}
 }
@@ -373,15 +387,97 @@ func TestPlaywrightAllowlistStore(t *testing.T) {
 	if err := os.WriteFile(path, []byte(`{"origins":["http://127.0.0.1:8091","https://example.com","http://localhost:3000"]}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	got := s.browserAllowlist(rt)
+	got := s.browserOrigins(rt)
 	if strings.Join(got, ",") != "http://127.0.0.1:8091,http://localhost:3000" {
 		t.Fatalf("stored allowlist (non-local dropped): %v", got)
 	}
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
 	}
-	if got := s.browserAllowlist(rt); strings.Join(got, ",") != "http://localhost,http://127.0.0.1,http://[::1]" {
+	if got := s.browserOrigins(rt); strings.Join(got, ",") != "http://localhost,http://localhost:80,http://127.0.0.1,http://127.0.0.1:80,http://[::1],http://[::1]:80" {
 		t.Fatalf("built-in allowlist: %v", got)
+	}
+	if err := s.saveBrowserOrigins(rt, []string{"http://127.0.0.1:3000"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.browserOrigins(rt); strings.Join(got, ",") != "http://127.0.0.1:3000" {
+		t.Fatalf("saved allowlist: %v", got)
+	}
+}
+
+// TestPlaywrightOfficialIntegration runs the official server end to end (Step 7):
+// initialize, tools/list, tools/call against a disposable fixture app, the accessibility
+// ref of the snapshot and an assertion tool. Skipped unless PLAYWRIGHT_MCP_INTEGRATION=1
+// (the CI e2e job, after npm ci and the Playwright cache).
+func TestPlaywrightOfficialIntegration(t *testing.T) {
+	if os.Getenv("PLAYWRIGHT_MCP_INTEGRATION") == "" {
+		t.Skip("set PLAYWRIGHT_MCP_INTEGRATION=1 to run the official @playwright/mcp integration test")
+	}
+	dir := t.TempDir()
+	scratch := filepath.Join(dir, "scratch")
+	if err := os.MkdirAll(scratch, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	old := assistant.Scratch
+	assistant.Scratch = scratch
+	t.Cleanup(func() { assistant.Scratch = old })
+	fixture := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		fmt.Fprint(w, `<!doctype html><html><head><title>Fixture</title></head><body>`+
+			`<h1>Hello fixture</h1><button data-testid="greet">Greet</button></body></html>`)
+	}))
+	defer fixture.Close()
+	origin, _ := url.Parse(fixture.URL)
+	allow := origin.Scheme + "://" + origin.Host
+
+	s, project := newTestA(t, dir)
+	rt := playwrightRuntime(t, dir)
+	s.pod.(*fakePod).setRuntime(project, rt)
+	enableBrowserMCP(t, s)
+	if err := s.saveBrowserOrigins(rt, []string{allow}); err != nil {
+		t.Fatal(err)
+	}
+	p := s.playwrightPartOf(rt)
+	if err := p.ensure(); err != nil {
+		t.Fatalf("the official server (%s@%s): %v", playwrightMCPPackage, playwrightMCPVersion, err)
+	}
+	c := playwrightTestChat(engine.Build)
+	names := map[string]bool{}
+	for _, entry := range p.toolsSnapshot() {
+		names[entry.def.Name] = true
+	}
+	for _, want := range []string{"browser_navigate", "browser_snapshot", "browser_verify_text_visible"} {
+		if !names[want] {
+			t.Fatalf("tools/list of the pinned version does not list %s", want)
+		}
+	}
+	if names["browser_run_code_unsafe"] {
+		t.Fatal("browser_run_code_unsafe entered the normalized list")
+	}
+	entry, _ := s.playwrightEntry(rt, c, "browser_navigate")
+	res, err := entry.plugin.Run(context.Background(), rt, json.RawMessage(`{"url":"`+allow+`/"}`), "en", assistant.Options{})
+	if err != nil || res.Status != "ok" {
+		t.Fatalf("navigate: %+v, %v", res, err)
+	}
+	entry, _ = s.playwrightEntry(rt, c, "browser_snapshot")
+	res, err = entry.plugin.Run(context.Background(), rt, json.RawMessage(`{}`), "en", assistant.Options{})
+	if err != nil || !strings.Contains(res.Content, "[ref=e") {
+		t.Fatalf("snapshot ref: %+v, %v", res, err)
+	}
+	entry, _ = s.playwrightEntry(rt, c, "browser_verify_text_visible")
+	res, err = entry.plugin.Run(context.Background(), rt, json.RawMessage(`{"text":"Hello fixture"}`), "en", assistant.Options{})
+	if err != nil || res.Status != "ok" {
+		t.Fatalf("assertion tool: %+v, %v", res, err)
+	}
+	res, err = entry.plugin.Run(context.Background(), rt, json.RawMessage(`{"text":"Absent synthetic text"}`), "en", assistant.Options{})
+	if err != nil || res.Status != "error" || res.Failure != "error" {
+		t.Fatalf("a failed assertion must answer as an error result: %+v, %v", res, err)
+	}
+	if entry, ok := s.playwrightEntry(rt, c, "browser_unknown"); !ok {
+		t.Fatal("browser_unknown not resolved as a source name")
+	} else if _, err := entry.plugin.Run(context.Background(), rt, nil, "en", assistant.Options{}); err == nil ||
+		!strings.Contains(err.Error(), "does not list") {
+		t.Fatalf("unknown tool on the pinned server: %v", err)
 	}
 }
 

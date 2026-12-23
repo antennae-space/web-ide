@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -40,10 +41,11 @@ import (
 const (
 	// playwrightMCPOwner is the tool source identity: stable ids are mcp:playwright:<name>.
 	playwrightMCPOwner = "mcp:playwright"
-	// playwrightMCPVersion is the verified pin: @playwright/mcp@0.0.79 bundles playwright
-	// 1.63.0-alpha, whose chromium revision (1259) the Playwright cache of the CI runner
-	// and this machine already holds; e2e/package.json records the same version.
-	playwrightMCPVersion = "0.0.79"
+	// playwrightMCPVersion is the verified pin (risk R6): @playwright/mcp@0.0.87 bundles
+	// playwright 1.66.0-alpha, whose chromium revision (1259) is already in the
+	// Playwright cache of this machine and of the CI runner. e2e/package.json records
+	// the same exact version.
+	playwrightMCPVersion = "0.0.87"
 	// playwrightMCPPackage is the npm package of the official server.
 	playwrightMCPPackage = "@playwright/mcp"
 	// playwrightMCPProtocol is the MCP protocol version the client speaks.
@@ -61,11 +63,13 @@ var playwrightTestArgs func(origins []string, outputDir string) []string
 // --extension, --cdp-endpoint, --save-session, --shared-browser-context,
 // --grant-permissions and --proxy-server (personal profiles, saved sessions, shared
 // contexts, CDP endpoints, extensions, host permissions and proxied targets are out of
-// scope for a disposable test browser).
+// scope for a disposable test browser). --browser chromium keeps the Playwright-managed
+// download (the cache revision), never the personal chrome channel. The server enforces
+// the same exact origins the client checks (defense in depth).
 func playwrightArgs(origins []string, outputDir string) []string {
 	return []string{
 		"npx", "-y", playwrightMCPPackage + "@" + playwrightMCPVersion,
-		"--isolated", "--headless",
+		"--isolated", "--headless", "--browser", "chromium",
 		"--caps", "testing",
 		"--test-id-attribute", "data-testid",
 		"--output-dir", outputDir,
@@ -92,18 +96,17 @@ func playwrightLocalOrigin(u string) bool {
 	return host == "localhost" || host == "127.0.0.1" || host == "::1" || host == "0.0.0.0" || strings.HasSuffix(host, ".localhost")
 }
 
-// playwrightOriginAllowed is the per-project allowlist check of one URL: the origin
-// (scheme and host, without the port) must be listed. An allowlisted origin may carry a
-// port (the built-ins do not).
+// playwrightOriginAllowed is the per-project allowlist check of one URL: the exact
+// origin (scheme://host:port) must be listed, as the server's --allowed-origins matches
+// the full origin including the port.
 func playwrightOriginAllowed(raw string, allow []string) bool {
 	u, err := url.Parse(raw)
 	if err != nil || !playwrightLocalOrigin(raw) {
 		return false
 	}
-	want := strings.ToLower(u.Scheme) + "://" + u.Hostname()
+	origin := strings.ToLower(u.Scheme) + "://" + strings.ToLower(u.Host)
 	for _, o := range allow {
-		o = strings.ToLower(o)
-		if o == want || strings.HasPrefix(o, want+":") {
+		if strings.EqualFold(strings.TrimSpace(o), origin) {
 			return true
 		}
 	}
@@ -239,22 +242,24 @@ type playwrightPart struct {
 	initOnce sync.Once
 	initErr  error // the unavailable state: what is missing and what to do (risk R4)
 
-	mu      sync.Mutex
-	cmd     *exec.Cmd
-	stdout  io.Reader
-	stdin   io.WriteCloser
-	replies map[string]chan playwrightReply
-	tools   []toolEntry
-	origins []string
-	stopped bool
-	nextID  int
+	mu       sync.Mutex
+	cmd      *exec.Cmd
+	stdout   io.Reader
+	stdin    io.WriteCloser
+	waitOnce sync.Once
+	waitErr  error
+	replies  map[string]chan playwrightReply
+	tools    []toolEntry
+	origins  []string
+	stopped  bool
+	nextID   int
 }
 
 // playwrightPartOf returns the part of the project, made on first use with the stored
 // allowlist (a settings save drops the part, so the next one reads the new origins).
 func (s *A) playwrightPartOf(rt *runtime.Runtime) *playwrightPart {
 	p, _ := rt.Part("playwright", func() any {
-		return &playwrightPart{rt: rt, origins: s.browserAllowlist(rt), outputDir: playwrightOutputDir(), replies: map[string]chan playwrightReply{}}
+		return &playwrightPart{rt: rt, origins: s.browserOrigins(rt), outputDir: playwrightOutputDir(), replies: map[string]chan playwrightReply{}}
 	}).(*playwrightPart)
 	return p
 }
@@ -313,8 +318,8 @@ func (p *playwrightPart) launch() error {
 		p.stopProcess()
 		return i18n.Errorf("the Playwright MCP server did not answer initialize: %v", err)
 	}
-	_ = p.notify("notifications/initialized", nil)
-	raw, err := p.request(ctx, "tools/list", nil)
+	_ = p.notify("notifications/initialized", map[string]any{})
+	raw, err := p.request(ctx, "tools/list", map[string]any{})
 	if err != nil {
 		p.stopProcess()
 		return i18n.Errorf("the Playwright MCP server did not answer tools/list: %v", err)
@@ -360,15 +365,31 @@ func (p *playwrightPart) launch() error {
 	return nil
 }
 
+// waitProcess reaps the server process once (the readLoop, stopProcess and Stop may all
+// reach it; the Once keeps a single Wait, closing stdin first so the StdinPipe goroutine
+// ends).
+func (p *playwrightPart) waitProcess() error {
+	p.mu.Lock()
+	if p.stdin != nil {
+		_ = p.stdin.Close()
+		p.stdin = nil
+	}
+	p.mu.Unlock()
+	p.waitOnce.Do(func() {
+		if p.cmd == nil {
+			return
+		}
+		if p.cmd.Process != nil {
+			_ = p.cmd.Process.Kill()
+		}
+		p.waitErr = p.cmd.Wait()
+	})
+	return p.waitErr
+}
+
 // stopProcess reaps a half-started server.
 func (p *playwrightPart) stopProcess() {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.cmd != nil && p.cmd.Process != nil {
-		_ = p.cmd.Process.Kill()
-		_ = p.cmd.Wait()
-	}
-	p.stdin = nil
+	_ = p.waitProcess()
 }
 
 // readLoop pumps the newline-delimited JSON-RPC answers into the pending requests; the
@@ -391,9 +412,9 @@ func (p *playwrightPart) readLoop() {
 			ch <- msg
 		}
 	}
-	err := sc.Err()
+	err := sc.Err() // a long tools/list line beyond the 8 MB buffer fails here, not at EOF
 	if err == nil {
-		if werr := p.cmd.Wait(); werr != nil {
+		if werr := p.waitProcess(); werr != nil {
 			err = werr
 		}
 	}
@@ -457,6 +478,9 @@ func (p *playwrightPart) notify(method string, params any) error {
 	if p.stopped || p.stdin == nil {
 		return nil
 	}
+	if params == nil {
+		params = map[string]any{}
+	}
 	raw, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "method": method, "params": params})
 	_, err := p.stdin.Write(append(raw, '\n'))
 	return err
@@ -497,8 +521,7 @@ func (p *playwrightPart) call(ctx context.Context, name string, rawArgs json.Raw
 		return assistant.ToolResult{}, err
 	}
 	a = playwrightDefaults(name, a)
-	args, _ := json.Marshal(a)
-	result, err := p.request(ctx, "tools/call", map[string]any{"name": name, "arguments": args})
+	result, err := p.request(ctx, "tools/call", map[string]any{"name": name, "arguments": a})
 	if err != nil {
 		return assistant.ToolResult{}, err
 	}
@@ -537,6 +560,10 @@ func (p *playwrightPart) call(ctx context.Context, name string, rawArgs json.Raw
 		return assistant.ToolResult{}, err
 	}
 	content = assistant.Cut(content, playwrightMaxChars)
+	if call.IsError && content == "" {
+		// Some pinned builds answer isError with a null content: keep a failure line.
+		content = "The Playwright MCP tool " + name + " failed."
+	}
 	res := assistant.ToolResult{Content: content, Status: "ok", Opened: opened,
 		Summary: assistant.T("Playwright test", map[string]any{"tool": name}).Raw()}
 	if call.IsError {
@@ -598,11 +625,11 @@ func playwrightNormalize(d playwrightToolDef) (assistant.Def, error) {
 	return def, nil
 }
 
-// browserAllowlist is the single reader of the per-project allowlist of local test
-// origins (s.Store.Path("browser", rt.P.ID)); an empty file keeps the built-in local
-// origins.
-func (s *A) browserAllowlist(rt *runtime.Runtime) []string {
-	out := []string{"http://localhost", "http://127.0.0.1", "http://[::1]"}
+// browserOrigins reads the stored per-project allowlist of local test origins
+// (s.Store.Path("browser", rt.P.ID)); an absent or invalid file keeps the built-in
+// local origins.
+func (s *A) browserOrigins(rt *runtime.Runtime) []string {
+	out := []string{"http://localhost", "http://localhost:80", "http://127.0.0.1", "http://127.0.0.1:80", "http://[::1]", "http://[::1]:80"}
 	raw, err := os.ReadFile(s.Store.Path("browser", rt.P.ID))
 	if err != nil {
 		return out
@@ -616,7 +643,7 @@ func (s *A) browserAllowlist(rt *runtime.Runtime) []string {
 	var keep []string
 	for _, o := range doc.Origins {
 		o = strings.ToLower(strings.TrimSpace(o))
-		if playwrightLocalOrigin(o) {
+		if playwrightLocalOrigin(o) && !slices.Contains(keep, o) {
 			keep = append(keep, o)
 		}
 	}
@@ -624,6 +651,19 @@ func (s *A) browserAllowlist(rt *runtime.Runtime) []string {
 		return keep
 	}
 	return out
+}
+
+// saveBrowserOrigins writes the allowlist (validated local origins only).
+func (s *A) saveBrowserOrigins(rt *runtime.Runtime, origins []string) error {
+	path := s.Store.Path("browser", rt.P.ID)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return i18n.Errorf("cannot create %s: %v", filepath.Dir(path), err)
+	}
+	raw, _ := json.Marshal(map[string]any{"origins": origins})
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
+		return i18n.Errorf("cannot save the browser test allowlist: %v", err)
+	}
+	return nil
 }
 
 // browserUnavailable is the reason the source is not offered to this conversation (nil:
@@ -716,13 +756,24 @@ func (s *A) playwrightOffered(rt *runtime.Runtime, c *engine.Chat) []toolEntry {
 	return out
 }
 
+// toolsSnapshot returns a copy of the normalized definitions, in the sorted order.
+func (p *playwrightPart) toolsSnapshot() []toolEntry {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	out := make([]toolEntry, len(p.tools))
+	copy(out, p.tools)
+	return out
+}
+
 // Stop ends the server process with the project (Stop(false)) or the pod (Stop(true)):
 // the child never survives (risk R3).
 func (p *playwrightPart) Stop(release bool) {
 	p.mu.Lock()
 	p.stopped = true
-	cmd := p.cmd
-	p.stdin = nil
+	if p.stdin != nil {
+		_ = p.stdin.Close()
+		p.stdin = nil
+	}
 	for _, ch := range p.replies {
 		close(ch)
 	}
@@ -731,9 +782,10 @@ func (p *playwrightPart) Stop(release bool) {
 	if p.initErr == nil {
 		p.initErr = i18n.New("the project closed: the Playwright MCP server stopped")
 	}
+	cmd := p.cmd
 	p.mu.Unlock()
 	if cmd != nil && cmd.Process != nil {
 		_ = cmd.Process.Kill()
-		_ = cmd.Wait()
 	}
+	_ = p.waitProcess()
 }

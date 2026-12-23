@@ -3,6 +3,8 @@
   "private": true,
   "description": "Browser tests of the web IDE (run with make e2e)",
   "dependencies": {
+    "@playwright/mcp": "0.0.87",
+    "playwright": "1.66.0-alpha-2026-12-10",
     "playwright-core": "^1.56.0"
   }
 }
