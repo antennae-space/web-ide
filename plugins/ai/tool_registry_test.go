@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"antennae.space/ide/plugins/ai/engine"
+	"antennae.space/ide/plugins/ai/llm"
 	"antennae.space/ide/pod/assistant"
 	"antennae.space/ide/pod/plugins"
 	"antennae.space/ide/pod/projects"
@@ -76,6 +77,27 @@ func TestToolRegistryResolution(t *testing.T) {
 	}
 	if _, err := reg.resolve("fixture_read", pod.AssistantTool); err == nil {
 		t.Fatal("alias selected the native implementation under a plugin collision")
+	}
+}
+
+func TestToolSourceIdentity(t *testing.T) {
+	native := toolID{name: "read_file"}.stable()
+	plugin := toolID{owner: "fixture", name: "fixture_greet"}.stable()
+	if native != "native:read_file" || plugin != "plugin:fixture:fixture_greet" {
+		t.Fatalf("native and plugin ids changed: %q, %q", native, plugin)
+	}
+	if got := (toolID{owner: "mcp:playwright", name: "browser_navigate"}).stable(); got != "mcp:playwright:browser_navigate" {
+		t.Fatalf("source id: %q", got)
+	}
+	for _, id := range []string{"native:read_file", "plugin:fixture:fixture_greet", "mcp:playwright:browser_navigate"} {
+		if !llm.ValidHarnessToolID(id) {
+			t.Fatalf("harness tool ID %q refused", id)
+		}
+	}
+	for _, id := range []string{"mcp::browser_navigate", "mcp:Playwright:browser_navigate", "mcp:playwright:Browser_Navigate", "mcp:playwright:"} {
+		if llm.ValidHarnessToolID(id) {
+			t.Fatalf("harness tool ID %q accepted", id)
+		}
 	}
 }
 

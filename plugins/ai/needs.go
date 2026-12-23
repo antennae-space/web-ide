@@ -20,10 +20,14 @@ var toolNeeds = map[string]string{
 	"search_text": "search",
 }
 
-// needsOf is the capability a tool needs: toolNeeds, and tickets for the kanban tools.
+// needsOf is the capability a tool needs: toolNeeds, tickets for the kanban tools, and
+// browser for the Playwright MCP source (mcp:playwright:browser_*).
 func needsOf(tool string) string {
 	if strings.HasPrefix(tool, "kanban_") {
 		return "tickets"
+	}
+	if playwrightToolAllowed(tool) {
+		return "browser"
 	}
 	return toolNeeds[tool]
 }

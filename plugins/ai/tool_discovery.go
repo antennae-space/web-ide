@@ -37,11 +37,11 @@ func discoveryEnabled(p *llm.HarnessProfile) bool {
 	return p != nil && p.Experimental != nil && p.Experimental.ToolDiscovery
 }
 
-func (s *A) discoveryToolAvailable(c *engine.Chat, name string) bool {
+func (s *A) discoveryToolAvailable(rt *runtime.Runtime, c *engine.Chat, name string) bool {
 	if !mcpAssistantToolAllowed(c, name) {
 		return false
 	}
-	entry, err := s.resolveChatTool(c, name, false)
+	entry, err := s.resolveChatTool(rt, c, name, false)
 	return err == nil && entry.id == (toolID{name: name})
 }
 
@@ -51,7 +51,7 @@ func (s *A) discoverTools(rt *runtime.Runtime, c *engine.Chat, call engine.ToolC
 	server, model := target(c)
 	_, profile := s.harness(c, server, model)
 	o := harnessOptions(opt(c), profile)
-	if !discoveryEnabled(profile) || !boolOr(o.Tools, true) || !s.discoveryToolAvailable(c, call.Function.Name) {
+	if !discoveryEnabled(profile) || !boolOr(o.Tools, true) || !s.discoveryToolAvailable(rt, c, call.Function.Name) {
 		return harnessToolDenied()
 	}
 	var args map[string]string
