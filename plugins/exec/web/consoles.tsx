@@ -63,6 +63,31 @@ export function setConsoleList(list: ConsoleInfo[], pid = api.project.id()) {
   for (const id of terms.keys()) if (!allConsoles().some((c) => c.id === id)) disposeTerm(id)
 }
 
+/** The closer of one console (the default of `closeConsoles`). A test-only global
+ *  (`window.__execCloseFail`, a Set of titles, undefined in normal use) drives a failure in the
+ *  e2e suite without stopping a real user console. */
+function defaultClose(c: ConsoleInfo): Promise<unknown> {
+  const fail = (window as unknown as { __execCloseFail?: Set<string> }).__execCloseFail
+  if (fail?.has(c.title)) return Promise.reject(new Error('close refused'))
+  return api.rpcIn(c.project, 'console.close', { id: c.id })
+}
+
+/** Closes every console still listed in the local list: an entry already gone (the
+ *  `console.closed` event removed it) is skipped, no RPC, no failure. Returns the titles of the
+ *  consoles that did not close; a retry closes only those, the others being already gone. */
+export async function closeConsoles(mine: ConsoleInfo[], close: (c: ConsoleInfo) => Promise<unknown> = defaultClose): Promise<string[]> {
+  const failed: string[] = []
+  for (const c of mine) {
+    if (!allConsoles().some((x) => x.id === c.id)) continue // already closed
+    try {
+      await close(c)
+    } catch {
+      failed.push(c.title)
+    }
+  }
+  return failed
+}
+
 /** Lists the consoles of every worktree attached to the window again (after a reconnection),
  *  and gets the output the open terminals missed: a pod restarted with a keeper still runs them. */
 export async function refreshConsoles() {
@@ -108,9 +133,10 @@ export function watchConsoles() {
     const mine = allConsoles().filter((c) => c.desk === key)
     return {
       items: mine.map((c) => (c.exited ? t('Console “{title}” (ended)', { title: c.title }) : t('Console “{title}”', { title: c.title }))),
-      end: async () => {
-        for (const c of mine) await api.rpcIn(c.project, 'console.close', { id: c.id }).catch(() => {})
-      },
+      end: () =>
+        closeConsoles(mine).then((failed) => {
+          if (failed.length) throw new Error(t('{count} consoles did not close: {titles}', { count: failed.length, titles: failed.join(', ') }))
+        }),
     }
   })
   // The consoles of a worktree come with it and go with it.
@@ -357,10 +383,13 @@ export async function runTask() {
 }
 
 export async function closeConsole(id: string) {
+  const c = allConsoles().find((x) => x.id === id)
+  if (!c) return // already closed: the console.closed event removed it from the list
   try {
-    await api.rpcIn(projectOf(id), 'console.close', { id })
-  } catch {
-    /* already gone */
+    await defaultClose(c) // the same seam as closeConsoles: the suite drives a failure here too
+  } catch (e) {
+    errorToast(e)
+    return // the console still runs in the pod: keep the item in the local list
   }
   setConsoles((l) => l.filter((c) => c.id !== id))
   disposeTerm(id)

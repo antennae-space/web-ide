@@ -7,4 +7,6 @@ The Console tool (terminals and tasks) and the saved commands of a project. It p
 - A console linked to an app preview shows its active URL and a copy action.
 - **E2e** (`e2e/`, run by `e2e/run.sh`): commands, deskconsoles (with the root of the Explorer).
 
+The desk-removal end (`closeConsoles`) reports the consoles that did not close: the core keeps the desk visible when it throws, and an entry already gone from the local list is skipped, so a retry closes only the failed ones. A manual close that fails keeps its item in the local list, so the desk removal still lists it. Its closer is injectable for the suite (`window.__execCloseFail`, a Set of titles, undefined in normal use), which drives success and failure on its own inert terminals without stopping a real user console.
+
 The page module imports the plugin API only (`@ide/api`, `@ide/types`, `@ide/capabilities`); the Go package imports the core of `pod/`.
