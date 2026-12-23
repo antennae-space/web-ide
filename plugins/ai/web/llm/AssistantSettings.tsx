@@ -514,20 +514,24 @@ function AliasSettings() {
 export function BrowserSettings() {
 	const [list] = createResource(() => request<{ origins: string[] }>('assistant.browser', {}))
 	const [text, setText] = createSignal('')
-	const [loaded, setLoaded] = createSignal(false)
+	// Text typed before the stored list arrives is not replaced by it.
+	let edited = false
 	createEffect(() => {
-		if (list() && !loaded()) {
-			setText(list().origins.join('\n'))
-			setLoaded(true)
-		}
+		const l = list()
+		if (l && !edited) setText(l.origins.join('\n'))
 	})
 	const [busy, setBusy] = createSignal(false)
+	const edit = (v: string) => {
+		edited = true
+		setText(v)
+	}
 	const save = async () => {
 		setBusy(true)
 		try {
 			const origins = text().split('\n').map((o) => o.trim()).filter(Boolean)
 			const saved = await request<{ origins: string[] }>('assistant.browser.save', { origins })
-		 setText(saved.origins.join('\n'))
+			edited = false
+			setText(saved.origins.join('\n'))
 			toast(t('Browser testing allowlist saved'), 'ok')
 		} catch (e) {
 			errorToast(e)
@@ -542,7 +546,7 @@ export function BrowserSettings() {
 			</p>
 			<label class="field">
 				<span>{t('Browser test origins (one per line)')}</span>
-				<textarea class="mono" rows="5" value={text()} onInput={(e) => setText(e.currentTarget.value)} placeholder="http://localhost\nhttp://127.0.0.1:8091" name="browserOrigins" />
+				<textarea class="mono" rows="5" value={text()} onInput={(e) => edit(e.currentTarget.value)} placeholder="http://localhost\nhttp://127.0.0.1:8091" name="browserOrigins" />
 			</label>
 			<p class="muted small">{t('Empty: the built-in local origins (http://localhost, http://127.0.0.1, http://[::1]). Origins that are not local are dropped on save.')}</p>
 			<div class="form-actions">

@@ -405,6 +405,31 @@ func TestPlaywrightAllowlistStore(t *testing.T) {
 	}
 }
 
+// TestPlaywrightPartOriginsRefresh guards the e2e ordering: an inspection may make the
+// part with the built-in origins before the user saves the allowlist; the save drops the
+// part, and the next one reads the stored origins.
+func TestPlaywrightPartOriginsRefresh(t *testing.T) {
+	dir := t.TempDir()
+	s, project := newTestA(t, dir)
+	rt := playwrightRuntime(t, dir)
+	withPlaywrightFake(t)
+	enableBrowserMCP(t, s)
+	s.pod.(*fakePod).setRuntime(project, rt)
+	if err := s.saveBrowserOrigins(rt, []string{"http://127.0.0.1:8091"}); err != nil {
+		t.Fatal(err)
+	}
+	p := s.playwrightPartOf(rt)
+	if err := p.ensure(); err != nil {
+		t.Fatal(err)
+	}
+	p.mu.Lock()
+	origins := append([]string(nil), p.origins...)
+	p.mu.Unlock()
+	if strings.Join(origins, ",") != "http://127.0.0.1:8091" {
+		t.Fatalf("origins read at part creation: %v", origins)
+	}
+}
+
 // TestPlaywrightOfficialIntegration runs the official server end to end (Step 7):
 // initialize, tools/list, tools/call against a disposable fixture app, the accessibility
 // ref of the snapshot and an assertion tool. Skipped unless PLAYWRIGHT_MCP_INTEGRATION=1
