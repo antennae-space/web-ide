@@ -306,10 +306,10 @@ func TestTaintedConversationAsks(t *testing.T) {
 	}
 	// A file change of the project asks. A change in the scratch folder is free.
 	n0 := len(*seen)
-	if s.confirm(r, dir, engine.Approval{Kind: "edit", Path: filepath.Join(dir, "a.txt")}) || len(*seen) != n0+1 || !(*seen)[n0].Tainted {
+	if ok, _ := s.confirm(r, dir, engine.Approval{Kind: "edit", Path: filepath.Join(dir, "a.txt")}); ok || len(*seen) != n0+1 || !(*seen)[n0].Tainted {
 		t.Fatalf("an edit of the project asks: %+v", (*seen)[n0:])
 	}
-	if !s.confirm(r, dir, engine.Approval{Kind: "edit", Path: assistant.Scratch + "/x.txt"}) {
+	if ok, _ := s.confirm(r, dir, engine.Approval{Kind: "edit", Path: assistant.Scratch + "/x.txt"}); !ok {
 		t.Fatal("an edit of the scratch folder is free")
 	}
 	// Reading tools and the scratch folder stay free.
@@ -386,7 +386,7 @@ func TestSensitiveToolsAsk(t *testing.T) {
 		}
 	}
 	for _, base := range []string{dir, assistant.Scratch} {
-		if !s.confirm(r, dir, engine.Approval{Kind: "edit", Path: filepath.Join(base, "fixture.txt")}) {
+		if ok, _ := s.confirm(r, dir, engine.Approval{Kind: "edit", Path: filepath.Join(base, "fixture.txt")}); !ok {
 			t.Errorf("an edit in %q must stay free", base)
 		}
 	}

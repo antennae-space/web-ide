@@ -487,6 +487,32 @@ run(async ({ page, browser }) => {
     await page.keyboard.press('Shift+Tab')
     await kp.waitForSelector('[data-testid=ai-mode].briefing:has-text("Briefing")')
     assert(true, 'Shift+Tab twice from Build: Briefing mode')
+    // The permission pill next to the mode button: Manual yellow, Safe green, Yolo red, a click cycles.
+    const pillSel = '[data-testid=ai-permission]'
+    const pillState = async () => await kp.$eval(pillSel, (e) => ['manual', 'safe', 'yolo'].find((s) => e.classList.contains(s)))
+    const pillColors = await page.evaluate(() => {
+      const cs = getComputedStyle(document.documentElement)
+      const parse = (v) => {
+        const el = document.createElement('span')
+        el.style.color = v
+        document.body.appendChild(el)
+        const c = getComputedStyle(el).color
+        el.remove()
+        return c
+      }
+      return { manual: parse(cs.getPropertyValue('--warn')), safe: parse(cs.getPropertyValue('--ok')), yolo: parse(cs.getPropertyValue('--danger')) }
+    })
+    assert((await pillState()) === 'safe', 'the pill shows Safe next to the mode button (the default)')
+    const pillTitles = {}
+    const pillLabel = { manual: 'Manual', safe: 'Safe', yolo: 'Yolo' }
+    for (const want of ['yolo', 'manual', 'safe']) {
+      await kp.click(pillSel)
+      assert((await pillState()) === want, `the pill cycles Manual → Safe → Yolo: ${want}`)
+      assert((await kp.$eval(pillSel, (e) => getComputedStyle(e).color)) === pillColors[want], `the pill takes the color of ${want}`)
+      pillTitles[want] = await kp.getAttribute(pillSel, 'title')
+      assert(pillTitles[want].includes('Permission mode ' + pillLabel[want]), `the title names ${want}`)
+    }
+    assert(new Set(Object.values(pillTitles)).size === 3, 'a title per permission mode: ' + Object.values(pillTitles).join(' | '))
     const before3 = requests.length
     await kp.fill('.ai-composer .ed-content', 'Brief: an export for accounting')
     await page.keyboard.press('Enter')
@@ -503,6 +529,7 @@ run(async ({ page, browser }) => {
     assert(bt('b1').includes('Ticket #2 created') && bt('b1').includes('now linked'), 'first ticket created, conversation linked: ' + bt('b1'))
     assert(bt('b2').includes('Ticket #3 created') && bt('b2').includes('stays linked to ticket #2'), 'second ticket created: ' + bt('b2'))
     assert(bt('b3') === 'Note added.', 'note added to the linked ticket: ' + bt('b3'))
+    assert(await kp.isVisible('[data-testid=ai-decision]:has-text("auto")'), 'the tool row shows the decision as auto for a kanban write the Safe mode accepted')
     assert(bt('b4').includes('Briefing mode'), 'no file change in Briefing mode')
     assert(await kp.isVisible('[data-testid=ai-ticket]:has-text("#2")'), 'ticket bar of the created ticket')
     assert(await kp.isVisible('.ai-briefing-badge'), 'answers marked Briefing')

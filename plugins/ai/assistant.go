@@ -149,6 +149,7 @@ type assistantUpdate struct {
 	DelegationTurn  string                 `json:"delegationTurn,omitempty"`
 	Title           string                 `json:"title"`
 	Mode            string                 `json:"mode,omitempty"`
+	PermissionMode  string                 `json:"permissionMode,omitempty"`
 	Ticket          *engine.TicketLink     `json:"ticket,omitempty"`
 	Queue           []engine.QueuedMessage `json:"queue"`
 	Approval        *engine.Approval       `json:"approval,omitempty"`
@@ -170,7 +171,7 @@ type assistantUpdate struct {
 }
 
 func updateOf(c *engine.Chat, state string, ahead, from int) assistantUpdate {
-	u := assistantUpdate{ID: c.ID, State: state, Ahead: ahead, Title: c.Title, Mode: c.Mode, Ticket: c.Ticket, Queue: c.Queue, Approval: c.Approval,
+	u := assistantUpdate{ID: c.ID, State: state, Ahead: ahead, Title: c.Title, Mode: c.Mode, PermissionMode: c.PermissionMode, Ticket: c.Ticket, Queue: c.Queue, Approval: c.Approval,
 		ResetAt: c.ResetAt, Nested: c.Nested, Server: c.Server, Model: c.Model, Harness: c.Harness, Parent: c.Parent, Agent: c.Agent, Children: c.Children, Dismissed: c.Dismissed, GenMs: c.GenMs, Cost: c.Cost, Tainted: c.Tainted, From: from, Count: len(c.Messages)}
 	if c.MCPProject != "" || c.RequestedEffort != "" {
 		u.RequestedEffort = c.RequestedEffort

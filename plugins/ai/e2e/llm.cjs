@@ -30,27 +30,102 @@ const guardCalls = [
   ['search_text', { query: 'guard fixture' }],
   ['write_file', { path: '../guard-fixture.txt', content: 'guard fixture\n' }],
 ]
+// The calls of the secret class still ask under Yolo (#259).
+const secretCalls = ['read_file', 'search_text']
 
-async function checkGuards(page) {
+/** Resolves the theme tokens of the pill to the colors the page shows. */
+async function pillColors(page) {
+  return page.evaluate(() => {
+    const cs = getComputedStyle(document.documentElement)
+    const parse = (v) => {
+      const el = document.createElement('span')
+      el.style.color = v
+      document.body.appendChild(el)
+      const c = getComputedStyle(el).color
+      el.remove()
+      return c
+    }
+    return { manual: parse(cs.getPropertyValue('--warn')), safe: parse(cs.getPropertyValue('--ok')), yolo: parse(cs.getPropertyValue('--danger')) }
+  })
+}
+
+const pillState = (pill) => pill.evaluate((e) => ['manual', 'safe', 'yolo'].find((s) => e.classList.contains(s)))
+
+/** The pill next to the mode button: its label, its color and its title per state, and its cycle. */
+async function checkPill(page) {
+  const pill = page.locator('[data-testid=ai-permission]')
+  assert((await pillState(pill)) === 'safe', 'the pill shows Safe on a new conversation (the default)')
+  const colors = await pillColors(page)
+  const titles = {}
+  const label = { manual: 'Manual', safe: 'Safe', yolo: 'Yolo' }
+  for (const want of ['safe', 'yolo', 'manual']) {
+    assert((await pillState(pill)) === want, `a click cycles the pill to ${want}`)
+    assert((await pill.textContent()).trim() === label[want], `the pill label shows ${want}`)
+    assert((await pill.evaluate((e) => getComputedStyle(e).color)) === colors[want], `the pill takes the color of ${want}`)
+    titles[want] = await pill.getAttribute('title')
+    assert(titles[want].includes('Permission mode ' + label[want]), `the title names ${want}`)
+    await pill.click()
+  }
+  assert(new Set(Object.values(titles)).size === 3, 'a title per permission mode: ' + Object.values(titles).join(' | '))
+}
+
+/**
+ * The guard fixtures under one permission mode: Manual asks for every call with an effect,
+ * Safe keeps the free zone, Yolo runs the calls without a card and shows the decision as
+ * `auto` — apart from the secret class, which still asks.
+ */
+/** The mode is saved per conversation: the pod returns it on reload (assistant.open). */
+async function checkPillSaved(page) {
+  const pill = page.locator('[data-testid=ai-permission]')
+  assert((await pillState(pill)) === 'yolo', 'the mode of the conversation that ran the Yolo guards')
+  await page.reload()
+  await page.waitForSelector('[data-testid=ai-permission]', { timeout: 10000 })
+  assert((await pillState(pill)) === 'yolo', 'the saved permission mode comes back on reload')
+  await page.click('[data-testid=assistant-new]')
+  await page.waitForSelector('[data-testid=ai-permission]', { timeout: 10000 })
+  assert((await pillState(pill)) === 'safe', 'a new conversation starts in Safe')
+}
+
+async function checkGuards(page, mode = 'safe') {
   const approval = page.locator('[data-testid=ai-approval]')
-  const mode = page.locator('[data-testid=ai-mode]')
+  const modeEl = page.locator('[data-testid=ai-mode]')
+  const pill = page.locator('[data-testid=ai-permission]')
+  // A fresh conversation: the fake server counts the tool results of the request it receives.
+  await page.click('[data-testid=assistant-new]')
   fs.writeFileSync(WS + '/demo/.env', 'guard fixture\n')
-  for (let i = 0; i < 4 && !(await mode.textContent()).includes('Build'); i++) await mode.click()
-  assert((await mode.textContent()).includes('Build'), 'the guard fixtures run in Build mode')
+  for (let i = 0; i < 4 && !(await modeEl.textContent()).includes('Build'); i++) await modeEl.click()
+  assert((await modeEl.textContent()).includes('Build'), 'the guard fixtures run in Build mode')
+  for (let i = 0; i < 3 && (await pillState(pill)) !== mode; i++) await pill.click()
+  assert((await pillState(pill)) === mode, `the pill shows ${mode}`)
   await page.click('[data-testid=ai-options]')
   await page.waitForSelector('[data-testid=opt-tools]')
   assert(!(await page.isVisible('[data-testid=opt-auto]')), 'outside edits have no opt-out switch')
   await page.keyboard.press('Escape')
   await page.fill('.ai-composer .ed-content', 'Check the approval fixtures')
   await page.keyboard.press('Enter')
+  let autos = 0
+  if (mode === 'yolo') {
+    assert(!(await approval.count()), 'no card left on the new Yolo conversation')
+  }
   for (const [name, args] of guardCalls) {
     const expected = args.command ?? (name === 'write_file' ? 'guard-fixture.txt' : name)
+    if (mode === 'yolo' && !secretCalls.includes(name)) {
+      await page.locator('.ai-tool').filter({ hasText: expected }).locator('[data-testid=ai-decision]').waitFor({ timeout: 10000 })
+      const n = await approval.filter({ hasText: expected }).count()
+      assert(n === 0, `no approval card for the Yolo call ${name}: ${n}`)
+      autos++
+      continue
+    }
     await approval.filter({ hasText: expected }).waitFor({ timeout: 10000 })
     assert(!(await approval.locator('input[type=checkbox]').count()), `no persistent approval for ${expected}`)
     await approval.getByRole('button', { name: 'Refuse' }).click()
   }
-  await page.waitForSelector('.ai-msg.assistant:not(.live) .md:has-text("All fixture calls were refused.")', { timeout: 10000 })
-  assert(!fs.existsSync(WS + '/guard-fixture.txt'), 'the refused write did not create an outside file')
+  assert(autos === (mode === 'yolo' ? 3 : 0), `the tool row shows the decision as auto: ${autos}`)
+  const end = mode === 'yolo' ? 'A fixture call was not refused.' : 'All fixture calls were refused.'
+  await page.waitForSelector('.ai-msg.assistant:not(.live) .md:has-text("' + end + '")', { timeout: 10000 })
+  if (mode !== 'yolo') {
+    assert(!fs.existsSync(WS + '/guard-fixture.txt'), 'the refused write did not create an outside file')
+  }
 }
 
 /** Smallest valid PDF with one line of text. */
@@ -298,7 +373,11 @@ run(async ({ page, ctx }) => {
     assert(stored.servers[0].url === `http://127.0.0.1:${port}` && stored.model === 'fake-model', 'configuration saved in llm.json')
 
     if (guardsOnly) {
-      await checkGuards(page)
+      await checkPill(page)
+      await checkGuards(page, 'safe')
+      await checkGuards(page, 'manual')
+      await checkGuards(page, 'yolo')
+      await checkPillSaved(page)
       return
     }
 
@@ -698,6 +777,7 @@ run(async ({ page, ctx }) => {
     assert(remoteImgs === 0 && !webHits.some((u) => u.startsWith('/pixel')), 'a remote image in an answer does not load: ' + webHits.join(' '))
 
     await page.click('[data-testid=assistant-new]')
+    await checkPill(page)
     await checkGuards(page)
   } finally {
     fake.close()

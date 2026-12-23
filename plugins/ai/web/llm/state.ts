@@ -161,6 +161,8 @@ export interface ChatMessage {
   resumed?: boolean
   /** Tool result: ok, error, or refused by the user. */
   status?: 'ok' | 'error' | 'denied'
+  /** How the tool call was authorized: 'auto' when the permission mode accepted it without a card. */
+  decision?: string
   /** Short summary of a tool result shown folded: a text, or a text of the pod to translate. */
   summary?: string | SummaryText
   /** Diff of a file change, shown under the tool call. */
@@ -308,6 +310,9 @@ export interface Chat {
   queue?: QueuedMessage[]
   /** Plan: explore and propose without changing files; Build (default): act. */
   mode?: Mode
+  /** What the assistant may do without asking: Manual asks for every action with an effect,
+   *  Safe keeps the free zone (the default), Yolo accepts automatically apart from the secret class. */
+  permissionMode?: PermissionMode
   /** Kanban ticket this conversation works on, and its role (docs/design/kanban.md). */
   /** project: where the conversation works (the worktree of its ticket for a development). */
   /** effort: chosen for the session from the complexity of the ticket, instead of the one of the options. */
@@ -343,6 +348,9 @@ export interface Chat {
 export type ChatRole = 'briefing' | 'plan' | 'dev' | 'correction' | 'resolve'
 
 export type Mode = 'build' | 'plan' | 'briefing' | 'orchestrator'
+
+/** Permission mode of a conversation: what the assistant may do without asking. */
+export type PermissionMode = 'manual' | 'safe' | 'yolo'
 
 export interface QueuedMessage {
   id: string

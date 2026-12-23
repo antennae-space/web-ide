@@ -4,7 +4,7 @@
 // a conversation goes on when the window closes, and any window can follow or stop it.
 import { produce, reconcile } from 'solid-js/store'
 import { createEffect, createRoot, createSignal, on as track } from 'solid-js'
-import { approval, chat, chatTrail, config, deskChat, emptyChat, leaveChat, resetChat, live, loadModels, newId, prefs, refreshChats, setApproval, setChat, setIncomingDraft, setLive, setShells, type Chat, type ChatMessage, type Mode, type Part, type Shell } from './state'
+import { approval, chat, chatTrail, config, deskChat, emptyChat, leaveChat, resetChat, live, loadModels, newId, prefs, refreshChats, setApproval, setChat, setIncomingDraft, setLive, setShells, type Chat, type ChatMessage, type Mode, type Part, type PermissionMode, type Shell } from './state'
 import { activeFile, answerStrings, detached, home, on, pluginAssistantOptions, relPath, request, t, toast } from '../plugin'
 import type { AnswerEntry } from '../plugin'
 
@@ -84,6 +84,7 @@ interface Update {
   stream?: string
   title: string
   mode?: Mode
+  permissionMode?: PermissionMode
   ticket?: Chat['ticket']
   requestedEffort?: Chat['requestedEffort']
   effortPolicy?: Chat['effortPolicy']
@@ -140,6 +141,7 @@ on('assistant.update', (u: Update) => {
       if (c.messages.length > u.count) c.messages.length = u.count
       c.title = u.title
       c.mode = u.mode
+      c.permissionMode = u.permissionMode
       c.ticket = u.ticket
       c.requestedEffort = u.requestedEffort
       c.effortPolicy = u.effortPolicy
@@ -343,6 +345,22 @@ export function setMode(mode: Mode) {
   if (chat.messages.length) request('assistant.set', { id: chat.id, mode }).catch(() => {})
 }
 
+/** Permission mode of the conversation: what the assistant may do without asking (Safe by default). */
+export function currentPermissionMode(): PermissionMode {
+  return chat.permissionMode ?? 'safe'
+}
+
+const permissionCycle: PermissionMode[] = ['manual', 'safe', 'yolo']
+
+/** Permission mode after the current one (a click on the pill). */
+export const nextPermissionMode = (): PermissionMode => permissionCycle[(permissionCycle.indexOf(currentPermissionMode()) + 1) % permissionCycle.length]
+
+export function setPermissionMode(mode: PermissionMode) {
+  if (currentPermissionMode() === mode) return
+  setChat('permissionMode', mode)
+  if (chat.messages.length) request('assistant.set', { id: chat.id, permissionMode: mode }).catch(() => {})
+}
+
 /** Options of the user sent with each message: they change how the assistant runs. */
 export function assistantOptions() {
   const file = activeFile()
@@ -387,6 +405,7 @@ export async function send(text: string, parts: Part[], attachments: ChatMessage
     server: config.server,
     model: config.model,
     mode: currentMode(),
+    permissionMode: currentPermissionMode(),
     harness: chat.harness || undefined,
     options: assistantOptions(),
     ticket: chat.ticket,

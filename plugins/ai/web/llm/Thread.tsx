@@ -447,6 +447,9 @@ function ToolRow(props: { msg: ChatMessage; call?: ToolCall }) {
           {label().extra}
         </span>
         <span class="grow" />
+        <Show when={props.msg.decision === 'auto'}>
+          <span class="badge ai-decision" data-testid="ai-decision" title={t('Accepted by the permission mode without asking')}>{t('auto')}</span>
+        </Show>
         <Show when={props.msg.exit !== undefined} fallback={<span class="ai-tool-sum ellipsis">{pending() ? '' : summaryText(props.msg.summary)}</span>}>
           <span class="ai-exit" classList={{ fail: props.msg.exit !== 0 }} title={t('Exit code')} data-testid="ai-exit">
             {props.msg.exit}

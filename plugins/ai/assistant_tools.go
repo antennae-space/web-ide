@@ -106,14 +106,17 @@ func (s *A) dispatchTool(r *assistantRun, ref *runtimeRef, entry toolEntry, call
 		}
 		return s.assistantTodoTool(r, call, batch)
 	}
+	var res assistant.ToolResult
+	var decision string
 	root := ref.rt.Root
 	approvedSecret := false
 	askSecret := func(p string) error {
 		if !approvedSecret {
-			approvedSecret = s.confirmTool(r, root, call, tainted, p)
-			if !approvedSecret {
+			ok, d := s.confirmTool(r, root, call, tainted, p)
+			if !ok {
 				return errSecretRefused
 			}
+			approvedSecret, decision = true, d
 		}
 		return nil
 	}
@@ -159,8 +162,14 @@ func (s *A) dispatchTool(r *assistantRun, ref *runtimeRef, entry toolEntry, call
 		return res
 	}
 	if engine.KanbanTools[name] {
-		if tainted && !kanbanReads(name, a) && !s.confirmTool(r, ref.rt.Root, call, true, "") {
-			return toolRefused()
+		if !kanbanReads(name, a) {
+			ok, decision := s.confirmTool(r, ref.rt.Root, call, tainted, "")
+			if !ok {
+				return toolRefused()
+			}
+			res = s.kanbanTool(r, name, a, mode)
+			res.Decision = decision
+			return res
 		}
 		return s.kanbanTool(r, name, a, mode)
 	}
@@ -168,10 +177,14 @@ func (s *A) dispatchTool(r *assistantRun, ref *runtimeRef, entry toolEntry, call
 		return fail(r, err)
 	}
 	if entry.id.owner != "" {
-		if tainted && !entry.plugin.ReadOnly && !s.confirmTool(r, ref.rt.Root, call, true, "") {
-			return toolRefused()
+		if !entry.plugin.ReadOnly {
+			ok, decision := s.confirmTool(r, ref.rt.Root, call, tainted, "")
+			if !ok {
+				return toolRefused()
+			}
+			res.Decision = decision
 		}
-		res, err := entry.plugin.Run(r.ctx, ref.rt, []byte(orEmpty(call.Function.Arguments)), r.lang, options)
+		res, err = entry.plugin.Run(r.ctx, ref.rt, []byte(orEmpty(call.Function.Arguments)), r.lang, options)
 		if err != nil {
 			return fail(r, err)
 		}
@@ -199,7 +212,11 @@ func (s *A) dispatchTool(r *assistantRun, ref *runtimeRef, entry toolEntry, call
 		if mode != engine.Build {
 			free = assistant.RunsFreely(cmd, root, cwd) || assistant.StaysIn(cmd, cwd, assistant.Scratch)
 		}
-		if (execution || dev || !free || tainted) && !s.confirm(r, root, engine.Approval{Call: call, Kind: "command", Command: cmd, Tainted: tainted}) {
+		if execution || dev {
+			free = false
+		}
+		ok, d := s.confirm(r, root, engine.Approval{Call: call, Kind: "command", Command: cmd, Tainted: tainted, Free: free && !tainted})
+		if !ok {
 			why := "Build mode: commands that touch nothing out of the project and " + assistant.Scratch + " run freely"
 			if mode != engine.Build {
 				why = which + " mode: only reading commands, the build and test commands of the project, and commands confined to " + assistant.Scratch + ", run freely"
@@ -215,10 +232,15 @@ func (s *A) dispatchTool(r *assistantRun, ref *runtimeRef, entry toolEntry, call
 			}
 			return assistant.ToolResult{Content: "The user refused this command (" + why + ").", Summary: assistant.T("command refused", nil).Raw(), Status: "denied"}
 		}
+		decision = d
 	}
 	// Typed in a console, a text is a command.
-	if name == "console_input" && tainted && !s.confirm(r, root, engine.Approval{Call: call, Kind: "command", Command: a.Str("text"), Tainted: true}) {
-		return assistant.ToolResult{Content: "The user refused this input (web content is in this conversation: every command asks the user).", Summary: assistant.T("command refused", nil).Raw(), Status: "denied"}
+	if name == "console_input" {
+		ok, d := s.confirm(r, root, engine.Approval{Call: call, Kind: "command", Command: a.Str("text"), Tainted: tainted, Free: !tainted})
+		if !ok {
+			return assistant.ToolResult{Content: "The user refused this input (web content is in this conversation: every command asks the user).", Summary: assistant.T("command refused", nil).Raw(), Status: "denied"}
+		}
+		decision = d
 	}
 	var target string
 	switch name {
@@ -242,7 +264,6 @@ func (s *A) dispatchTool(r *assistantRun, ref *runtimeRef, entry toolEntry, call
 		}
 		return fail(r, err)
 	}
-	var res assistant.ToolResult
 	switch name {
 	case "web_search":
 		res, err = s.webSearch(r, a)
@@ -311,9 +332,11 @@ func (s *A) dispatchTool(r *assistantRun, ref *runtimeRef, entry toolEntry, call
 		// requires approval in every mode. Check the command that will start.
 		check := func(cmd commands.Command) error {
 			free := mode == engine.Build || cmd.Flag == "build" || cmd.Flag == "test" || cmd.Flag == "lint"
-			if (!free || tainted) && !s.confirm(r, root, engine.Approval{Call: call, Kind: "command", Command: cmd.Command, Tainted: tainted}) {
+			ok, d := s.confirm(r, root, engine.Approval{Call: call, Kind: "command", Command: cmd.Command, Tainted: tainted, Free: free && !tainted})
+			if !ok {
 				return errSavedCommandRefused
 			}
+			decision = d
 			return nil
 		}
 		res, err = s.runSavedTool(r, ref.rt, a, check, s.toolProgress(r, call.ID))
@@ -336,6 +359,9 @@ func (s *A) dispatchTool(r *assistantRun, ref *runtimeRef, entry toolEntry, call
 			return secretRefused()
 		}
 		return fail(r, err)
+	}
+	if decision != "" {
+		res.Decision = decision
 	}
 	if !dev && !execution {
 		s.addNested(r, ref, name, a, &res)
@@ -367,21 +393,59 @@ func (s *A) toolProgress(r *assistantRun, callID string) func(string) {
 	}
 }
 
+// permissionModeOf is the permission mode of a conversation (Safe by default).
+func permissionModeOf(c *engine.Chat) string {
+	switch c.PermissionMode {
+	case engine.PermissionManual, engine.PermissionYolo:
+		return c.PermissionMode
+	}
+	return engine.PermissionSafe
+}
+
+// permissionAsks: whether the permission mode asks for an action with an effect (edit,
+// command, tool). Reads never reach it: they stay free. Manual asks for every action with an
+// effect; Safe keeps today's rules (the free zone, already narrowed by the taint); Yolo
+// accepts automatically, apart from the secret class, which asks in every mode.
+// free is the Safe fact for the action, computed by the caller (the edit zone, the command
+// zone, a read-only tool).
+func permissionAsks(mode, kind string, free, secret bool) bool {
+	if secret {
+		return true
+	}
+	switch kind {
+	case "edit", "command", "tool":
+		switch mode {
+		case engine.PermissionManual:
+			return true
+		case engine.PermissionYolo:
+			return false
+		default: // safe
+			return !free
+		}
+	}
+	return false
+}
+
 // confirm asks the user before a file change or a command; false when refused or stopped.
-// Changes in the project or the scratch folder apply without asking. With web content in
-// the conversation, only changes in the scratch folder apply without asking.
-func (s *A) confirm(r *assistantRun, root string, req engine.Approval) bool {
+// The permission mode decides before the free-zone short-circuit and before the card is
+// published: Manual asks for every action with an effect, Safe keeps the free zone and the
+// taint, Yolo accepts automatically apart from the secret class.
+// Returns the decision the thread shows: "auto" when the mode accepted without a card, ""
+// when the human answered one (a card already waiting stays human).
+func (s *A) confirm(r *assistantRun, root string, req engine.Approval) (bool, string) {
 	r.mu.Lock()
+	mode := permissionModeOf(r.chat)
 	if req.Kind == "edit" {
 		req.Tainted = len(r.chat.Tainted) > 0
 		dirs := []string{root, assistant.Scratch}
 		if req.Tainted {
 			dirs = []string{assistant.Scratch}
 		}
-		if assistant.InZone(req.Path, dirs...) && assistant.ResolvedInZone(req.Path, dirs...) {
-			r.mu.Unlock()
-			return true
-		}
+		req.Free = assistant.InZone(req.Path, dirs...) && assistant.ResolvedInZone(req.Path, dirs...)
+	}
+	if !permissionAsks(mode, req.Kind, req.Free, req.Secret) {
+		r.mu.Unlock()
+		return true, engine.DecisionAuto
 	}
 	req.ID = assistant.NewID()
 	ch := make(chan bool, 1)
@@ -404,11 +468,12 @@ func (s *A) confirm(r *assistantRun, root string, req engine.Approval) bool {
 	r.approve, r.chat.Approval, r.state = nil, nil, prev
 	s.publish(r, -1)
 	r.mu.Unlock()
-	return allowed && r.ctx.Err() == nil && r.checkDelegationGrant()
+	return allowed && r.ctx.Err() == nil && r.checkDelegationGrant(), ""
 }
 
-// confirmTool asks the user before a sensitive tool call.
-func (s *A) confirmTool(r *assistantRun, root string, call engine.ToolCall, tainted bool, secretPath string) bool {
+// confirmTool asks the user before a sensitive tool call; the secret path (when given) asks in
+// every permission mode.
+func (s *A) confirmTool(r *assistantRun, root string, call engine.ToolCall, tainted bool, secretPath string) (bool, string) {
 	args := orEmpty(call.Function.Arguments)
 	var v any
 	if json.Unmarshal([]byte(args), &v) == nil {
@@ -416,7 +481,7 @@ func (s *A) confirmTool(r *assistantRun, root string, call engine.ToolCall, tain
 			args = string(b)
 		}
 	}
-	return s.confirm(r, root, engine.Approval{Call: call, Kind: "tool", Tool: call.Function.Name, Command: assistant.Cut(args, 4000), Path: secretPath, Tainted: tainted})
+	return s.confirm(r, root, engine.Approval{Call: call, Kind: "tool", Tool: call.Function.Name, Command: assistant.Cut(args, 4000), Path: secretPath, Tainted: tainted, Free: !tainted, Secret: secretPath != ""})
 }
 
 var errSecretRefused = errors.New("the user refused this call to access a secret path")
@@ -697,7 +762,8 @@ func (s *A) editFile(r *assistantRun, rt *runtime.Runtime, call engine.ToolCall,
 	}
 	next := text[:at] + newStr + text[at+len(oldStr):]
 	diff := assistant.DiffLines(text, next)
-	if !s.confirm(r, rt.Root, engine.Approval{Call: call, Kind: "edit", Path: abs, Diff: diff}) {
+	ok, decision := s.confirm(r, rt.Root, engine.Approval{Call: call, Kind: "edit", Path: abs, Diff: diff})
+	if !ok {
 		return assistant.ToolResult{Content: "The user refused this change.", Summary: assistant.T("change refused", nil).Raw(), Status: "denied", Diff: diff}, nil
 	}
 	if err := s.saveToolText(r, rt, abs, next, f.Format); err != nil {
@@ -708,6 +774,7 @@ func (s *A) editFile(r *assistantRun, rt *runtime.Runtime, call engine.ToolCall,
 	add, del := counts(diff)
 	res := assistant.OKPlain(fmt.Sprintf("Change applied to %s (line %d).", rel, line), fmt.Sprintf("%s: +%d −%d", rel, add, del))
 	res.Diff = diff
+	res.Decision = decision
 	return res, nil
 }
 
@@ -764,7 +831,8 @@ func (s *A) writeFile(r *assistantRun, rt *runtime.Runtime, call engine.ToolCall
 	if created && len(diff) > 0 && diff[0].T == "-" {
 		diff = diff[1:] // the empty line of "nothing"
 	}
-	if !s.confirm(r, rt.Root, engine.Approval{Call: call, Kind: "edit", Path: abs, Diff: diff, Created: created}) {
+	ok, decision := s.confirm(r, rt.Root, engine.Approval{Call: call, Kind: "edit", Path: abs, Diff: diff, Created: created})
+	if !ok {
 		return assistant.ToolResult{Content: "The user refused this write.", Summary: assistant.T("write refused", nil).Raw(), Status: "denied", Diff: diff}, nil
 	}
 	if created && !supervisorExecution(r) {
@@ -785,6 +853,7 @@ func (s *A) writeFile(r *assistantRun, rt *runtime.Runtime, call engine.ToolCall
 	}
 	res := assistant.OK(fmt.Sprintf("%s %s (%d %s).", rel, verb, n, word), assistant.Tn(n, one, other, map[string]any{"path": rel}))
 	res.Diff = diff
+	res.Decision = decision
 	return res, nil
 }
 

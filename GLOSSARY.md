@@ -420,6 +420,10 @@ _Avoid_: chat, history
 How the assistant works in a conversation: Orchestrator, Build, Plan, Briefing.
 _Avoid_: persona
 
+**Permission mode**
+What the assistant may do without asking in a conversation: Manual asks for every action with an effect (reads stay free), Safe keeps the free zone and the taint rules (the default), Yolo accepts automatically apart from the secret class. Saved per conversation and inherited by its sub-agents; the Mode gates (the Build writes, the ticket and its worktree, Landlock, seccomp) stay as they are. A call the mode accepts shows `auto` on its tool row.
+_Avoid_: AI permission, approval mode, yolo mode
+
 **Tool call**
 A function an AI calls (read a file, run a command, an MCP tool of the IDE) and its result.
 _Avoid_: tool
