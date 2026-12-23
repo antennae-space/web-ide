@@ -74,6 +74,18 @@ async function checkPill(page) {
  * Safe keeps the free zone, Yolo runs the calls without a card and shows the decision as
  * `auto` — apart from the secret class, which still asks.
  */
+/** The mode is saved per conversation: the pod returns it on reload (assistant.open). */
+async function checkPillSaved(page) {
+  const pill = page.locator('[data-testid=ai-permission]')
+  assert((await pillState(pill)) === 'yolo', 'the mode of the conversation that ran the Yolo guards')
+  await page.reload()
+  await page.waitForSelector('[data-testid=ai-permission]', { timeout: 10000 })
+  assert((await pillState(pill)) === 'yolo', 'the saved permission mode comes back on reload')
+  await page.click('[data-testid=assistant-new]')
+  await page.waitForSelector('[data-testid=ai-permission]', { timeout: 10000 })
+  assert((await pillState(pill)) === 'safe', 'a new conversation starts in Safe')
+}
+
 async function checkGuards(page, mode = 'safe') {
   const approval = page.locator('[data-testid=ai-approval]')
   const modeEl = page.locator('[data-testid=ai-mode]')
@@ -365,6 +377,7 @@ run(async ({ page, ctx }) => {
       await checkGuards(page, 'safe')
       await checkGuards(page, 'manual')
       await checkGuards(page, 'yolo')
+      await checkPillSaved(page)
       return
     }
 
