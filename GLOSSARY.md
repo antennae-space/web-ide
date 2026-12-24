@@ -385,6 +385,13 @@ _Avoid_: toolbox, SDK
 **Tool Registry**
 The Assistant's index of native definitions and plugin contributions. Each tool has an internal identity made of its owner and canonical name. The registry resolves a model-facing name before authorization and dispatch.
 
+**Tool source**
+A registry owner for definitions coming from one named external server. The Assistant normalizes the server's `tools/list` into its own definitions and dispatches through the same authorization pipeline. One tool source exists today: `mcp:playwright`, the official Playwright MCP pinned by the AI plugin. A tool source is not a generic MCP import: one known server, one pinned version, one fixed argument set.
+_Avoid_: MCP bridge, external tool
+
+**Test origin allowlist**
+The per-project list of local origins (`http(s)` on `localhost` or a loopback address, with the exact port) that the Playwright MCP source may navigate to. Saved under Settings > AI > Browser testing. An origin outside it, a `file:` path outside the project or the scratch folder, and a tool outside the fixed operation set are denied before the request reaches the server.
+
 **Legacy catalog**
 The ordered list of tool definitions the Assistant normally sends to a model for a turn. It follows the conversation mode, model options, project capabilities and any MCP grant.
 

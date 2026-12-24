@@ -41,6 +41,9 @@ type HarnessCompaction struct {
 type HarnessExperimental struct {
 	EffortTool    *bool `json:"effortTool,omitempty"`
 	ToolDiscovery bool  `json:"toolDiscovery,omitempty"`
+	// BrowserMCP offers the scoped Playwright MCP source (mcp:playwright:*) to Build
+	// conversations of this profile. Off by default: Legacy keeps its catalog.
+	BrowserMCP bool `json:"browserMCP,omitempty"`
 }
 
 var harnessIDs = []string{LegacyHarness, "pi", "opencode", "hermes", "deepseek", "shell-only", "local", "custom"}
@@ -74,7 +77,11 @@ func defaultHarness(id string) HarnessProfile {
 	return p
 }
 
-var harnessToolID = regexp.MustCompile(`^(native|plugin:[a-z][a-z0-9-]*):[a-z][a-z_0-9]*$`)
+var harnessToolID = regexp.MustCompile(`^(native|plugin:[a-z][a-z0-9-]*|mcp:[a-z][a-z0-9-]*):[a-z][a-z_0-9]*$`)
+
+// ValidHarnessToolID tells whether a harness profile may name this stable tool ID
+// (native:, plugin:<owner>: or mcp:<source>:).
+func ValidHarnessToolID(id string) bool { return harnessToolID.MatchString(id) }
 
 func decodeHarness(raw json.RawMessage) (HarnessProfile, error) {
 	var p HarnessProfile

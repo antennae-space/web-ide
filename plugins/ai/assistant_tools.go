@@ -52,7 +52,7 @@ func (s *A) assistantTool(r *assistantRun, ref *runtimeRef, call engine.ToolCall
 		}
 	}()
 	r.mu.Lock()
-	entry, err := s.resolveChatTool(r.chat, call.Function.Name, todoSupported(r.chat) && todoBatch(r.chat) != "")
+	entry, err := s.resolveChatTool(ref.rt, r.chat, call.Function.Name, todoSupported(r.chat) && todoBatch(r.chat) != "")
 	if r.chat.Running != nil && r.chat.Running.ProfileTools != nil && r.chat.Running.ProfileTools[call.Function.Name] != entry.id.stable() {
 		r.mu.Unlock()
 		return harnessToolDenied()
@@ -64,7 +64,10 @@ func (s *A) assistantTool(r *assistantRun, ref *runtimeRef, call engine.ToolCall
 	return s.dispatchTool(r, ref, entry, call, mode)
 }
 
-func (s *A) resolveChatTool(c *engine.Chat, name string, todo bool) (toolEntry, error) {
+func (s *A) resolveChatTool(rt *runtime.Runtime, c *engine.Chat, name string, todo bool) (toolEntry, error) {
+	if entry, ok := s.playwrightEntry(rt, c, name); ok {
+		return entry, nil
+	}
 	if todo && todoTool(name) {
 		return assistantTools.resolve(name, nil)
 	}

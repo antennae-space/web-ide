@@ -511,6 +511,53 @@ function AliasSettings() {
   )
 }
 
+export function BrowserSettings() {
+	const [list] = createResource(() => request<{ origins: string[] }>('assistant.browser', {}))
+	const [text, setText] = createSignal('')
+	// Text typed before the stored list arrives is not replaced by it.
+	let edited = false
+	createEffect(() => {
+		const l = list()
+		if (l && !edited) setText(l.origins.join('\n'))
+	})
+	const [busy, setBusy] = createSignal(false)
+	const edit = (v: string) => {
+		edited = true
+		setText(v)
+	}
+	const save = async () => {
+		setBusy(true)
+		try {
+			const origins = text().split('\n').map((o) => o.trim()).filter(Boolean)
+			const saved = await request<{ origins: string[] }>('assistant.browser.save', { origins })
+			edited = false
+			setText(saved.origins.join('\n'))
+			toast(t('Browser testing allowlist saved'), 'ok')
+		} catch (e) {
+			errorToast(e)
+		} finally {
+			setBusy(false)
+		}
+	}
+	return (
+		<div class="form" data-testid="browser-settings">
+			<p class="muted small">
+				{t('The Playwright MCP source (mcp:playwright) opens a fresh isolated headless browser for project browser validation, in Build mode only, with the browser capability on and the browserMCP experiment on in the harness profile. The allowlist bounds the local test origins it may navigate to (http(s) on localhost or a loopback address, with the exact port); one origin per line. The server never sees a personal browser profile, a saved session or a proxy.')}
+			</p>
+			<label class="field">
+				<span>{t('Browser test origins (one per line)')}</span>
+				<textarea class="mono" rows="5" value={text()} onInput={(e) => edit(e.currentTarget.value)} placeholder="http://localhost\nhttp://127.0.0.1:8091" name="browserOrigins" />
+			</label>
+			<p class="muted small">{t('Empty: the built-in local origins (http://localhost, http://127.0.0.1, http://[::1]). Origins that are not local are dropped on save.')}</p>
+			<div class="form-actions">
+				<button type="button" class="btn primary" disabled={busy()} onClick={save} data-testid="browser-save">
+					{t('Save')}
+				</button>
+			</div>
+		</div>
+	)
+}
+
 export function SettingsModal(props: { onClose: () => void }) {
   const blank = { id: '', name: '', kind: 'auto' as ServerView['kind'], url: '', apiKey: '', context: 0, parallel: 1, hasKey: false, clearKey: false, note: '', children: false, models: [] as ModelConf[] }
   const [form, setForm] = createSignal({ ...blank })
@@ -558,7 +605,7 @@ export function SettingsModal(props: { onClose: () => void }) {
     }
   }
   const setModel = (i: number, patch: Partial<ModelConf>) => setForm({ ...form(), models: form().models.map((m, j) => (j === i ? { ...m, ...patch } : m)) })
-  type Tab = 'servers' | 'prompt' | 'plan' | 'subagents' | 'images' | 'web' | 'compaction' | 'speech' | 'aliases' | 'harness'
+  type Tab = 'servers' | 'prompt' | 'plan' | 'subagents' | 'images' | 'web' | 'browser' | 'compaction' | 'speech' | 'aliases' | 'harness'
   const [tab, setTab] = createSignal<Tab>('servers')
   const tabs: [Tab, string][] = [
     ['servers', 'Servers'],
@@ -567,6 +614,7 @@ export function SettingsModal(props: { onClose: () => void }) {
     ['subagents', 'Sub-agents'],
     ['images', 'Image generation'],
     ['web', 'Web'],
+    ['browser', 'Browser testing'],
     ['compaction', 'Compaction'],
     ['speech', 'Transcription'],
     ['aliases', 'Aliases'],
@@ -597,6 +645,9 @@ export function SettingsModal(props: { onClose: () => void }) {
       </Show>
       <Show when={tab() === 'web'}>
         <WebSettings />
+      </Show>
+      <Show when={tab() === 'browser'}>
+        <BrowserSettings />
       </Show>
       <Show when={tab() === 'compaction'}>
         <CompactionSettings />

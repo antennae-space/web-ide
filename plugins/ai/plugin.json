@@ -4,7 +4,7 @@
   "version": "1.0.0",
   "apiVersion": 1,
   "namespaces": ["assistant", "llm", "agents", "models"],
-  "provides": ["assistant", "agents"],
+  "provides": ["assistant", "agents", "browser"],
   "contributes": {
     "tools": [
       { "id": "assistant", "label": "Assistant", "icon": "sparkle", "zone": "right", "before": "agents" },

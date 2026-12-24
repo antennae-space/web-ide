@@ -94,7 +94,7 @@ func (s *A) inspectHarness(ctx context.Context, c *Client, cc chatCtx, raw json.
 			todo = state.Revision > 0
 		}
 		for _, entry := range s.availableTools(ref.rt, chat, effort, todo) {
-			resolved, err := s.resolveChatTool(chat, entry.def.Name, todo)
+			resolved, err := s.resolveChatTool(ref.rt, chat, entry.def.Name, todo)
 			tools = append(tools, inspectedTool{ID: entry.id.stable(), Name: entry.def.Name, Definition: entry.def.JSON, Selectable: err == nil && resolved.id == entry.id})
 		}
 	}

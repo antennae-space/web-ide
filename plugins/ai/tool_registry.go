@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"strings"
 
 	"antennae.space/ide/plugins/ai/engine"
 	"antennae.space/ide/pod/assistant"
@@ -11,7 +12,9 @@ import (
 	"antennae.space/ide/pod/runtime"
 )
 
-// toolID identifies an implementation. The empty owner denotes a native tool.
+// toolID identifies an implementation. The empty owner denotes a native tool; an owner
+// starting with "mcp:" denotes a tool source (a registry owner for definitions coming from
+// one named external server, mcp:playwright).
 type toolID struct {
 	owner string
 	name  string
@@ -20,6 +23,9 @@ type toolID struct {
 func (id toolID) stable() string {
 	if id.owner == "" {
 		return "native:" + id.name
+	}
+	if strings.HasPrefix(id.owner, "mcp:") {
+		return id.owner + ":" + id.name
 	}
 	return "plugin:" + id.owner + ":" + id.name
 }
@@ -210,6 +216,9 @@ func (s *A) availableTools(rt *runtime.Runtime, c *engine.Chat, effort, todo boo
 				offer(entry)
 			}
 		}
+	}
+	for _, entry := range s.playwrightOffered(rt, c) {
+		offer(entry)
 	}
 	if effort {
 		offer(assistantTools.native[engine.SetEffortDef.Name])

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"log"
+	"strings"
 
 	"antennae.space/ide/lib/i18n"
 	"antennae.space/ide/plugins/ai/engine"
@@ -261,6 +262,44 @@ func (s *A) registerAssistant() {
 		}
 		return s.changeTodo(ctx, cc, chat.ID, "enable", llm.TodoChange{}, "")
 	}))
+	// assistant.browser: the per-project allowlist of local test origins for the
+	// Playwright MCP source (Settings > AI > Browser testing). Saving drops the part,
+	// so the next launch reads the new origins.
+	type browserArg struct {
+		Origins []string `json:"origins"`
+	}
+	s.handle("assistant.browser", func(ctx context.Context, c *Client, p json.RawMessage) (any, error) {
+		rt, err := c.runtime()
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"origins": s.browserOrigins(rt)}, nil
+	})
+	s.handle("assistant.browser.save", func(ctx context.Context, c *Client, p json.RawMessage) (any, error) {
+		rt, err := c.runtime()
+		if err != nil {
+			return nil, err
+		}
+		a, err := bind[browserArg](p)
+		if err != nil {
+			return nil, err
+		}
+		var keep []string
+		seen := map[string]bool{}
+		for _, o := range a.Origins {
+			o = strings.ToLower(strings.TrimSpace(o))
+			if o == "" || !playwrightLocalOrigin(o) || seen[o] {
+				continue
+			}
+			seen[o] = true
+			keep = append(keep, o)
+		}
+		if err := s.saveBrowserOrigins(rt, keep); err != nil {
+			return nil, err
+		}
+		rt.DropPart("playwright")
+		return map[string]any{"origins": keep}, nil
+	})
 	// assistant.stats: statistics of a conversation (with its sub-agents) or of the project.
 	s.handle("assistant.stats", withChat(s.assistantStats))
 	// assistant.shells: the consoles this conversation started that still run.

@@ -41,7 +41,7 @@ func harnessOptions(o assistant.Options, p *llm.HarnessProfile) assistant.Option
 func (s *A) profileTools(rt *runtime.Runtime, c *engine.Chat, effort, todo bool) []toolEntry {
 	var out []toolEntry
 	for _, entry := range s.availableTools(rt, c, effort, todo) {
-		resolved, err := s.resolveChatTool(c, entry.def.Name, todo)
+		resolved, err := s.resolveChatTool(rt, c, entry.def.Name, todo)
 		if err == nil && resolved.id == entry.id {
 			out = append(out, entry)
 		}
@@ -58,7 +58,7 @@ func (s *A) enabledProfileTools(rt *runtime.Runtime, c *engine.Chat, effort, tod
 	}
 	if discoveryEnabled(p) {
 		for _, d := range discoveryDefinitions {
-			if s.discoveryToolAvailable(c, d.Name) {
+			if s.discoveryToolAvailable(rt, c, d.Name) {
 				out = append(out, assistantTools.native[d.Name])
 			}
 		}
@@ -101,7 +101,7 @@ func (s *A) profileCallAllowed(rt *runtime.Runtime, c *engine.Chat, offered map[
 		return false
 	}
 	todo := c.Running != nil && c.Running.TodoTools && todoSupported(c)
-	entry, err := s.resolveChatTool(c, name, todo)
+	entry, err := s.resolveChatTool(rt, c, name, todo)
 	if err != nil || entry.id.stable() != id {
 		return false
 	}
